@@ -4,7 +4,6 @@
 #include<time.h>
 #include<math.h>
 
-#include "common.h"
 #include "Encoder/encoder.h"
 #include "Decoder/decoder.h"
 #include "Channel/modulation.h"
@@ -12,7 +11,8 @@
 
 int main(void)
 {
-	enum { K = MESSAGE_LENGTH, N = RSC_CODEWORD_LENGTH(K) };
+	// Each information bit and each of the three tail inputs produces two bits.
+	enum { K = 5, N = 2 * (K + 3) };
 	static int message[K], de_message[K];
 	static int codeword[N], re_codeword[N];
 	static double tx_symbol[N][2], rx_symbol[N][2];
@@ -21,10 +21,7 @@ int main(void)
 	float SNR, start, finish;
 	long int bit_error, seq, seq_num;
 	double BER;
-	double progress;
-
-	//generate state table
-	statetable();
+	double progress = 0.0;
 
 	//random seed
 	srand((int)time(0));

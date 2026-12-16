@@ -1,14 +1,10 @@
 #ifndef COURSEWORK_ENCODER_H
 #define COURSEWORK_ENCODER_H
 
-#define RSC_CODEWORD_LENGTH(info_length) ... /* N: transmitted bits including termination, for K = info_length. */
-
-void statetable(void);
-int encoder_state_count(void);
-/* Read-only after statetable(); state is in [0, encoder_state_count()). */
+/* State 0..7. Columns: next_0, parity_0, next_1, parity_1. */
 const int *encoder_state_row(int state);
 
-/* Read info_length bits and write RSC_CODEWORD_LENGTH(info_length) bits. */
+/* Read info_length bits and write 2 * (info_length + 3) bits. */
 void encoder(const int message[], int info_length, int codeword[]);
 
 #endif

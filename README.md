@@ -4,12 +4,11 @@
 
 ```text
 .
-├── main.c              # 仿真程序入口
-├── common.h            # 公共参数配置
-├── Encoder/            # 编码模块
+├── main.c              # 帧长、仿真数组与主流程
+├── Encoder/            # 固定 RSC 状态表与编码接口
 │   ├── encoder.c
 │   └── encoder.h
-├── Decoder/            # 译码模块
+├── Decoder/            # 译码接口
 │   ├── decoder.c
 │   └── decoder.h
 ├── Channel/            # 调制与信道模块
@@ -17,6 +16,8 @@
 │   ├── modulation.h
 │   ├── awgn.c
 │   └── awgn.h
+├── Pictures/           # 编码器结构图、状态表和 Trellis
+├── Result/             # 预留的仿真结果目录
 └── Reference/          # 课程设计要求及原始模板
     ├── Course Work.pdf
     └── Template.c
@@ -24,24 +25,30 @@
 
 ### 模块功能
 
-- **Main**：负责随机信息生成、有效码率计算、SNR 设置、各模块调用、BER 统计及仿真结果输出。
-- **Encoder**：负责编码器状态表管理、信息编码及尾比特处理，后续计划实现 RSC 和 Turbo 编码器。
-- **Channel**：负责 BPSK 调制、AWGN 信道模拟及硬判决解调。
-- **Decoder**：负责接收序列的译码与信息恢复，后续计划实现硬判决 Viterbi、软判决 Viterbi、BCJR 和 Turbo 译码器。
-- **Common**：负责公共参数及信息帧长度的配置。
+- **Main** 在 `main()` 中定义 `K`、`N` 和各阶段的数组，生成随机信息，设置 SNR，调用各模块，并对每帧的 `K` 个信息位统计 BER。
+- **Encoder** 仅使用固定的 $(1,15/13)_8$ RSC 编码器，含 3 个寄存器、8 个状态，标称码率为 $1/2$。`encoder.c` 已定义静态只读状态表，`encoder()` 的信息位编码和零状态终止待实现。后续 Turbo 的两路分量编码器复用该表，各自维护当前状态。
+- **Channel** 负责 BPSK 调制、AWGN 信道模拟及硬判决解调。
+- **Decoder** 目前保留硬判决译码接口，后续计划实现硬判决和软判决 Viterbi、BCJR 及 Turbo 译码。
+
+### 帧长与状态表
+
+为便于用 Assignment 6 验证，暂取 `K = 5`。每帧从零状态开始，信息位后追加 3 个尾输入以回到零状态。每个输入产生一个系统位和一个校验位，因此 `N = 2 * (K + 3) = 16`，信道仿真使用的有效码率为 `K/N = 5/16 = 0.3125`。
+
+状态编号为 `S = 4*s0 + 2*s1 + s2`，取值为 0 到 7。Viterbi 和 BCJR 可通过 `encoder_state_row(S)` 直接读取对应行，无需初始化。四列依次为 `next_0`、`parity_0`、`next_1`、`parity_1`，分别给出输入 0 和 1 时的下一状态与校验位。
 
 ### 仿真流程
 
 随机信息生成 → 编码 → BPSK 调制 → AWGN 信道 → 解调 → 译码 → BER 统计
 
-各模块通过函数参数传递数据，降低模块间的耦合度，便于独立开发、调试及算法替换。
+`encoder()` 和 `decoder()` 目前均为占位函数，程序输出的 BER 暂不能用于评估编码性能。
 
 ### 当前进度
 
 - [x] 原始模板模块化重构
 - [x] BPSK 调制与硬判决解调
 - [x] AWGN 信道模拟
-- [ ] RSC 编码器
+- [x] 固定 RSC 状态转移表及只读接口
+- [ ] RSC 信息位编码与零状态终止
 - [ ] Hard-decision Viterbi Decoder
 - [ ] Soft-decision Viterbi Decoder
 - [ ] BCJR Decoder
