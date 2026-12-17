@@ -1,0 +1,36 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "MSVC: Build simulation (Debug)",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": [
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$ErrorActionPreference = 'Stop';",
+                "$env:Path = [Environment]::GetFolderPath('ProgramFilesX86') + '\\Microsoft Visual Studio\\Installer;' + $env:Path;",
+                "$vs = vswhere.exe -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath;",
+                "if (!$vs) { throw 'MSVC x64 Build Tools not found.' };",
+                "Import-Module (Join-Path $vs 'Common7\\Tools\\Microsoft.VisualStudio.DevShell.dll');",
+                "Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64 -no_logo';",
+                "New-Item -ItemType Directory -Path build -Force | Out-Null;",
+                "cl.exe /nologo /utf-8 /std:c11 /W3 /Zi /Od /RTC1 /MDd /FC",
+                "/Fo:build\\ /Fd:build\\compiler.pdb /Fe:build\\simulation.exe",
+                "main.c Encoder\\encoder.c Decoder\\decoder.c Channel\\modulation.c Channel\\awgn.c",
+                "/link /DEBUG:FULL /INCREMENTAL:NO /PDB:build\\simulation.pdb;",
+                "exit $LASTEXITCODE"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": "$msCompile",
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            }
+        }
+    ]
+}

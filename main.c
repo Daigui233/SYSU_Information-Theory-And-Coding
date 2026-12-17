@@ -1,8 +1,8 @@
-#define  _CRT_SECURE_NO_WARNINGS
-#include<stdio.h>
-#include<stdlib.h>
-#include<time.h>
-#include<math.h>
+#define _CRT_SECURE_NO_WARNINGS
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <math.h>
 
 #include "Encoder/encoder.h"
 #include "Decoder/decoder.h"
@@ -11,85 +11,107 @@
 
 int main(void)
 {
-	// Each information bit and each of the three tail inputs produces two bits.
+	/* ==================== 参数及变量定义 ==================== */
+
 	enum { K = 5, N = 2 * (K + 3) };
+	const double R = (double)K / N;
 	static int message[K], de_message[K];
 	static int codeword[N], re_codeword[N];
 	static double tx_symbol[N][2], rx_symbol[N][2];
-	const double code_rate = (double)K / N;
+	ViterbiMode mode;
+	char choice[3];
 	int i;
 	float SNR, start, finish;
-	long int bit_error, seq, seq_num;
-	double BER;
-	double progress = 0.0;
+	long int seq_num;
+	long long seq, bit_error;
+	double BER, progress;
 
-	//random seed
-	srand((int)time(0));
+	/* ==================== 编译码方式选择 ==================== */
 
-	//input the SNR and frame number
+	printf("0. RSC + Hard-decision Viterbi\n");
+	printf("1. RSC + Soft-decision Viterbi\n");
+	printf("Select mode (0/1): ");
+	if (scanf("%2s", choice) != 1 || choice[1] != '\0' ||
+		(choice[0] != '0' && choice[0] != '1'))
+	{
+		fprintf(stderr, "Invalid mode. Please enter 0 or 1.\n");
+		return EXIT_FAILURE;
+	}
+	mode = (choice[0] == '0') ? VITERBI_HARD : VITERBI_SOFT;
+
+	/* ==================== 仿真参数初始化 ==================== */
+
+	srand((unsigned int)time(NULL));
+
 	printf("\nEnter start SNR: ");
-	if (scanf("%f", &start) != 1)
+	if (scanf("%f", &start) != 1 || !isfinite(start))
 		return EXIT_FAILURE;
 	printf("\nEnter finish SNR: ");
-	if (scanf("%f", &finish) != 1)
+	if (scanf("%f", &finish) != 1 || !isfinite(finish) || finish < start)
 		return EXIT_FAILURE;
-	printf("\nPlease input the number of message: ");
+	printf("\nEnter the number of frames: ");
 	if (scanf("%ld", &seq_num) != 1 || seq_num <= 0)
 		return EXIT_FAILURE;
 
 	for (SNR = start; SNR <= finish; SNR++)
 	{
-		//channel noise
-		const double N0 = (1.0 / code_rate) / pow(10.0, (float)(SNR) / 10.0);
-		const double sgm = sqrt(N0 / 2);
-		
+		const double N0 = (1.0 / R) / pow(10.0, SNR / 10.0);
+		const double sgm = sqrt(N0 / 2.0);
+		if (!isfinite(sgm) || SNR + 1.0f == SNR)
+		{
+			fprintf(stderr, "SNR out of range.\n");
+			return EXIT_FAILURE;
+		}
+
 		bit_error = 0;
 
-		for (seq = 1; seq<=seq_num; seq++)
+		for (seq = 1; seq <= seq_num; seq++)
 		{
-			// Generate only the information bits. The encoder owns termination.
-			for (i = 0; i<K; i++)
+			/* ==================== 随机信息序列生成 ==================== */
+
+			for (i = 0; i < K; i++)
 			{
 				message[i] = rand() % 2;
 			}
 
-			//convolutional encoder
-			encoder(message, K, codeword);
+			/* ==================== RSC 编码 ==================== */
 
-			//BPSK modulation
+			RSC_encoder(message, K, codeword);
+
+			/* ==================== BPSK 调制 ==================== */
+
 			modulation(codeword, N, tx_symbol);
 
-			//AWGN channel
+			/* ==================== AWGN 信道 ==================== */
+
 			channel(tx_symbol, N, sgm, rx_symbol);
 
-			// Hard-decision input for the decoder.
-			demodulation(rx_symbol, N, re_codeword);
+			/* ==================== 解调及 Viterbi 译码 ==================== */
 
-			//convolutional decoder
-			decoder(re_codeword, N, de_message, K);
+			if (mode == VITERBI_HARD)
+			{
+				demodulation(rx_symbol, N, re_codeword);
+				Viterbi_decoder(re_codeword, NULL, N, de_message, K, mode);
+			}
+			else
+			{
+				Viterbi_decoder(NULL, rx_symbol, N, de_message, K, mode);
+			}
 
-			//calculate the number of bit error
-			for (i = 0; i<K; i++)
+			/* ==================== BER 统计及结果输出 ==================== */
+
+			for (i = 0; i < K; i++)
 			{
 				if (message[i] != de_message[i])
 					bit_error++;
 			}
 
 			progress = (double)seq * 100 / seq_num;
-
-			//calculate the BER
 			BER = (double)bit_error / ((double)K * seq);
-
-			//print the intermediate result
-			printf("Progress=%2.1f, SNR=%2.1f, Bit Errors=%ld, BER=%E\r", progress, SNR, bit_error, BER);
+			printf("Progress=%.1f%%, SNR=%.1f, Bit Errors=%lld, BER=%E%c",
+				   progress, SNR, bit_error, BER, seq == seq_num ? '\n' : '\r');
 		}
-
-		//calculate the BER
-		BER = (double)bit_error / ((double)K * seq_num);
-
-		//print the final result
-		printf("Progress=%2.1f, SNR=%2.1f, Bit Errors=%ld, BER=%E\n", progress, SNR, bit_error, BER);
 	}
-	system("pause");
+
 	return EXIT_SUCCESS;
 }
