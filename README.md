@@ -42,7 +42,7 @@
 - [x] BPSK 调制与硬判决解调
 - [x] AWGN 信道模拟
 - [x] 固定 RSC 状态转移表及只读接口
-- [ ] RSC 信息位编码与零状态终止
+- [x] RSC 信息位编码与零状态终止
 - [ ] Hard-decision Viterbi Decoder
 - [ ] Soft-decision Viterbi Decoder
 - [ ] BCJR Decoder
@@ -63,6 +63,18 @@
 
 <p align="center">
   <img src="./Pictures/RSC_trellis.png"
-       alt="RSC状态转移表与Trellis重绘版" width="100%">
+       alt="RSC状态转移表与Trellis重绘版" width="80%">
 </p>
 
+
+### Viterbi 译码器设计
+
+硬判决和软判决 Viterbi 译码的核心区别在于 BM（Branch Metric，分支度量）的计算方式。硬判决使用解调后的二进制序列计算汉明距离，软判决直接使用接收符号计算欧氏距离的平方，保留了信道观测的可靠性信息。因此，在设计 Viterbi 译码器时，只需针对两种判决方式分别设计分支度量计算函数，其余部分包括 PM（Path Metric，路径度量）的计算、幸存路径的选择以及最终的回溯译码均可复用。具体函数设计如下，供对照：
+
+| 函数名称 | 功能 | 适用范围 |
+|---|---|---|
+| `Viterbi_hard_BM_cal()` | 计算汉明距离，获得硬判决分支度量 | 硬判决 |
+| `Viterbi_soft_BM_cal()` | 计算欧氏距离平方，获得软判决分支度量 | 软判决 |
+| `Viterbi_PM_cal()` | 执行 ACS（Add-Compare-Select），计算累计路径度量并记录幸存路径 | 共用 |
+| `Viterbi_traceback()` | 从已知终止状态开始回溯，恢复原始信息序列 | 共用 |
+| `Viterbi_decoder()` | 初始化译码器、选择判决模式、控制 Trellis 遍历及回溯流程 | 共用 |

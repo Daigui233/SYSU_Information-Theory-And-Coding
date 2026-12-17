@@ -3,10 +3,10 @@
 
 typedef struct {
     int next_state;
-    int parity;
-} Transition; // 状态转移结构体，包含下一个状态和奇偶校验位
+    int output;  /* 高位为系统位，低位为校验位，0~3 依次表示 00、01、10、11 */
+} ForwardTransition; // 正向状态转移结构体，根据输入位和前驱状态确定目的状态和编码输出
 
-Transition RSC_transition(int input, int state); // 状态转移函数，返回给定输入和当前状态的下一个状态和校验位
+ForwardTransition RSC_transition(int input, int state);
 
 /* Read info_length bits and write 2 * (info_length + 3) bits. */
 void RSC_encoder(const int message[], int info_length, int codeword[]);
