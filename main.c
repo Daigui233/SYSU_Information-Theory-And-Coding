@@ -16,7 +16,7 @@
  * 编译码方式选择
  * 0 : RSC + Hard-decision Viterbi
  * 1 : RSC + Soft-decision Viterbi
- * 2 : RSC + BCJR（待接入）
+ * 2 : RSC + BCJR
  */
 #define MODE        0
 
@@ -57,12 +57,7 @@ int main(void)
 {
 	/* ==================== 仿真参数合法性检查 ==================== */
 
-	if (MODE == 2)
-	{
-		fprintf(stderr, "MODE = 2 (RSC + BCJR) is not integrated yet.\n");
-		return EXIT_FAILURE;
-	}
-	if (MODE != 0 && MODE != 1)
+	if (MODE != 0 && MODE != 1 && MODE != 2)
 	{
 		fprintf(stderr, "Invalid MODE: %d. Valid modes are 0, 1, 2.\n", MODE);
 		return EXIT_FAILURE;
@@ -147,6 +142,10 @@ int main(void)
 			case 1:
 				Viterbi_decoder(NULL, rx_symbol, N, de_message, K, VITERBI_SOFT);
 				break;
+			case 2:
+				BCJR_decoder(rx_symbol, N, de_message, K, N0,
+							 NULL, NULL, BCJR_ONLY);
+				break;
 			default:
 				break;
 			}
@@ -155,6 +154,12 @@ int main(void)
 
 			for (i = 0; i < K; i++)
 			{
+				if (de_message[i] != 0 && de_message[i] != 1)
+				{
+					fprintf(stderr, "\nInvalid decoded bit at SNR=%.2f dB, frame=%lld, de_message[%d]=%d.\n",
+							SNR, seq, i, de_message[i]);
+					return EXIT_FAILURE;
+				}
 				if (message[i] != de_message[i])
 					bit_error++;
 			}
