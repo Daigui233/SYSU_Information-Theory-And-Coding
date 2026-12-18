@@ -1,4 +1,5 @@
 #include "decoder.h"
+#include "../Trellis/trellis.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -11,19 +12,6 @@ void decoder(const int re_codeword[], int codeword_length, int de_message[], int
 }
 
 /* ============================== Viterbi 译码 ============================== */
-
-/* backward_table[目的状态][假定输入位]，每个表项为 {prev_state, output}。 */
-static const BackwardTransition backward_table[8][2] = {
-    /* 输入 0  输入 1    目的状态 */
-    {{0, 0}, {1, 3}},  /* 000 */
-    {{3, 1}, {2, 2}},  /* 001 */
-    {{4, 1}, {5, 2}},  /* 010 */
-    {{7, 0}, {6, 3}},  /* 011 */
-    {{1, 0}, {0, 3}},  /* 100 */
-    {{2, 1}, {3, 2}},  /* 101 */
-    {{5, 1}, {4, 2}},  /* 110 */
-    {{6, 0}, {7, 3}}   /* 111 */
-};
 
 /* 硬判决，计算接收比特对与四种编码输出的汉明距离。 */
 static void Viterbi_hard_BM_cal(const int received[2], double BM[4])
@@ -167,5 +155,156 @@ void Viterbi_decoder(const int re_codeword[], const double rx_symbol[][2],
 
 
 /* ================================== BCJR 译码 ================================== */
+
+/* 计算当前时刻的信道似然及单步转移概率Gamma */
+static void BCJR_Gamma_cal(const double received[2][2],
+                           double N0, const double Pa[2],
+                           double Gamma[4])
+{
+    /* 变量定义 */
+    double Pch_u[2];  // 系统位的信道似然
+    double Pch_p[2];  // 校验位的信道似然
+    double x_u = received[0][0], y_u = received[0][1]; // 系统位接收符号的实部和虚部
+    double x_p = received[1][0], y_p = received[1][1]; // 校验位接收符号的实部和虚部
+
+    /* 信道似然计算，假定发送 0 和 1 时的 BPSK 符号分别为 (1, 0) 和 (-1, 0) */
+    Pch_u[0] = exp(-((x_u - 1) * (x_u - 1) + y_u * y_u) / N0);
+    Pch_u[1] = exp(-((x_u + 1) * (x_u + 1) + y_u * y_u) / N0);
+    Pch_p[0] = exp(-((x_p - 1) * (x_p - 1) + y_p * y_p) / N0);
+    Pch_p[1] = exp(-((x_p + 1) * (x_p + 1) + y_p * y_p) / N0);
+
+    /* 单步转移概率计算，按系统位选取当前信息位的先验概率 */
+    Gamma[0] = Pa[0] * Pch_u[0] * Pch_p[0];  // 转移边 output = 00
+    Gamma[1] = Pa[0] * Pch_u[0] * Pch_p[1];  // 转移边 output = 01
+    Gamma[2] = Pa[1] * Pch_u[1] * Pch_p[0];  // 转移边 output = 10
+    Gamma[3] = Pa[1] * Pch_u[1] * Pch_p[1];  // 转移边 output = 11
+}
+
+/* 通过 backward_table 查询入边，结合 A_prev 和 Gamma 递推并归一化 A_curr。 */
+static void BCJR_forward(const double Gamma[4],
+                         const double A_prev[8], double A_curr[8])
+{
+    double sum = 0.0; // 累积概率和为归一化准备
+
+    /* 前向递推，遍历每个目的状态的两条入边 */
+    for (int i = 0; i < 8; i++)
+    {
+        BackwardTransition edge0 = backward_table[i][0];
+        BackwardTransition edge1 = backward_table[i][1];
+
+        A_curr[i] = A_prev[edge0.prev_state] * Gamma[edge0.output]
+                  + A_prev[edge1.prev_state] * Gamma[edge1.output];
+
+        sum += A_curr[i];
+    }
+
+    /* 对当前时刻的 8 个状态统一归一化 */
+    if (sum <= 0.0 || !isfinite(sum))
+    {
+        fprintf(stderr, "BCJR_forward: invalid sum.\n");
+        return;
+    }   // 虽然归一化能够缓解下溢，但仍然需要检查 sum 是否有效，避免除以 0 或者非有限数。
+
+    for (int i = 0; i < 8; i++)
+    {
+        A_curr[i] /= sum;
+    }
+}
+
+
+/* 通过 forward_table 查询出边，结合 B_next 和 Gamma 递推并归一化 B_curr。 */
+static void BCJR_backward(const double Gamma[4],
+                          const double B_next[8], double B_curr[8])
+{
+    double sum = 0.0;
+
+    /* 后向递推，遍历每个起始状态的两条出边 */
+    for (int i = 0; i < 8; i++)
+    {
+        ForwardTransition edge0 = forward_table[i][0];
+        ForwardTransition edge1 = forward_table[i][1];
+
+        B_curr[i] = B_next[edge0.next_state] * Gamma[edge0.output]
+                  + B_next[edge1.next_state] * Gamma[edge1.output];
+
+        sum += B_curr[i];
+    }
+
+    /* 对当前时刻的 8 个状态统一归一化 */
+    if (sum <= 0.0 || !isfinite(sum))
+    {
+        fprintf(stderr, "BCJR_backward: invalid sum.\n");
+        return;
+    }   // 虽然归一化能够缓解下溢，但仍然需要检查 sum 是否有效，避免除以 0 或者非有限数。
+
+    for (int i = 0; i < 8; i++)
+    {
+        B_curr[i] /= sum;
+    }
+}
+
+/* 根据分支起点的 A_curr、转移度量 Gamma 和终点的 B_next，计算输入位为 0 和 1 的后验概率并判决。 */
+static void BCJR_posterior_prob_cal(const double Gamma[4],
+                                    const double A_curr[8],
+                                    const double B_next[8],
+                                    double posterior_prob[2],
+                                    int *decoded_bit)
+{
+    /* 初始化两条后验权重（归一化前的后验“概率”）*/
+    double posterior_weight0 = 0.0, posterior_weight1 = 0.0;    
+
+    /* 遍历所有起始状态，分别累加输入为 0 和 1 的路径权重 */
+    for (int i = 0; i < 8; i++)
+    {
+        ForwardTransition edge0 = forward_table[i][0];
+        ForwardTransition edge1 = forward_table[i][1];
+
+        posterior_weight0 += A_curr[i] * Gamma[edge0.output] * B_next[edge0.next_state];
+        posterior_weight1 += A_curr[i] * Gamma[edge1.output] * B_next[edge1.next_state];
+    }
+
+    /* 后验概率归一化 */
+    double sum = posterior_weight0 + posterior_weight1;
+
+    /* 同上，归一化缓解了下溢，但仍然需要检查 sum 是否有效，避免除以 0 或者非有限数。（说实话这我真想不到） */
+    if (sum <= 0.0 || !isfinite(sum))
+    {
+        fprintf(stderr, "BCJR_posterior_prob_cal: invalid sum.\n");
+        posterior_prob[0] = NAN;
+        posterior_prob[1] = NAN;
+
+        if (decoded_bit != NULL)
+            *decoded_bit = -1;
+
+        return;
+    }
+    /* 正常情况，由后验权重归一化计算后验概率 */
+    posterior_prob[0] = posterior_weight0 / sum;
+    posterior_prob[1] = posterior_weight1 / sum;
+
+    /* 最大后验概率判决，直接比较，没有必要上LLR */
+    if (decoded_bit != NULL)
+    {
+        /* 有一个小细节，这里取等了，如果两个后验概率相等，理论上可以随便取，这里就取了0 */
+        *decoded_bit = (posterior_weight0 >= posterior_weight1) ? 0 : 1;
+    }
+}
+
+/*
+ * 仅在此处区分模式，两种模式共用 Gamma 计算、前后向递推及后验概率计算。
+ * 独立译码用长度为 2 的局部数组暂存当前位的后验概率，Turbo 分量译码输出 Pp 供外部提取外信息。
+ * 尾比特阶段统一使用等权重，不访问 Pa 和 Pp。
+ */
+void BCJR_decoder(const double rx_symbol[][2],
+                  int codeword_length,
+                  int de_message[],
+                  int info_length,
+                  double N0,
+                  const double Pa[][2],
+                  double Pp[][2],
+                  BCJRMode mode)
+{
+    
+}
 
 /* ================================== Turbo 译码 ================================== */

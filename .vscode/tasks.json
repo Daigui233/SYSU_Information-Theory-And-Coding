@@ -19,7 +19,7 @@
                 "New-Item -ItemType Directory -Path build -Force | Out-Null;",
                 "cl.exe /nologo /utf-8 /std:c11 /W3 /Zi /Od /RTC1 /MDd /FC",
                 "/Fo:build\\ /Fd:build\\compiler.pdb /Fe:build\\simulation.exe",
-                "main.c Encoder\\encoder.c Decoder\\decoder.c Channel\\modulation.c Channel\\awgn.c",
+                "main.c Encoder\\encoder.c Decoder\\decoder.c Trellis\\trellis.c Channel\\modulation.c Channel\\awgn.c",
                 "/link /DEBUG:FULL /INCREMENTAL:NO /PDB:build\\simulation.pdb;",
                 "exit $LASTEXITCODE"
             ],
