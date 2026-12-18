@@ -1,6 +1,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <time.h>
 #include <math.h>
 
@@ -12,26 +13,50 @@
 /* ==================== 仿真参数设置 ==================== */
 
 /*
- * 编译码方式选择（合法取值：0、1；2 暂未接入）
+ * 编译码方式选择
  * 0 : RSC + Hard-decision Viterbi
  * 1 : RSC + Soft-decision Viterbi
  * 2 : RSC + BCJR（待接入）
  */
 #define MODE        0
 
-#define K           1000     // 信息序列长度（bit），合法范围：1 ~ MAX_INFO_LENGTH（即 1 ~ 10000）
-#define SNR_START   -2.0     // 起始信噪比（单位：dB，有限实数，需满足 SNR_START <= SNR_END）
-#define SNR_END      6.0     // 终止信噪比（单位：dB，有限实数，需满足 SNR_END >= SNR_START）
-#define SNR_STEP     1.0     // 信噪比步长（单位：dB，合法范围：> 0 的有限实数）
-#define FRAME_NUM   10000    // 每个信噪比下的仿真帧数（单位：帧，合法范围：正整数，> 0）
+#define K           1000    // 信息序列长度，正整数，调试推荐5，仿真推荐100~10000
+#define SNR_START   -2.0    // 起始信噪比（dB），推荐-2.0
+#define SNR_END      6.0    // 终止信噪比（dB），须不小于起始值，推荐6.0
+#define SNR_STEP     1.0    // 信噪比步长（dB），须大于0，推荐0.5或1.0
+#define FRAME_NUM   10000   // 每个SNR下的仿真帧数，正整数，推荐1000~10000
+
+#if K <= 0
+#error "K must be a positive integer."
+#endif
+#if K > (INT_MAX / 2) - 3
+#error "K is too large and causes int overflow in N = 2 * (K + 3)."
+#endif
+#if FRAME_NUM <= 0 || FRAME_NUM > LLONG_MAX - 1
+#error "FRAME_NUM must be a positive integer within valid range."
+#endif
+
+/* ==================== 编码参数计算 ==================== */
+
+enum {
+	T = K + 3,       // 包含尾比特的 Trellis 长度
+	N = 2 * T        // 实际发送码字长度
+};
+
+/* ==================== 译码器数组定义 ==================== */
+
+/* Viterbi */
+Survivor survivor_table[T + 1][8];
+
+/* BCJR */
+double Gamma[T][4];
+double A[T + 1][8];
+double B[T + 1][8];
 
 int main(void)
 {
 	/* ==================== 仿真参数合法性检查 ==================== */
 
-#if K < 1 || K > MAX_INFO_LENGTH
-#error "K must be in the range [1, MAX_INFO_LENGTH]."
-#endif
 	if (MODE == 2)
 	{
 		fprintf(stderr, "MODE = 2 (RSC + BCJR) is not integrated yet.\n");
@@ -48,15 +73,9 @@ int main(void)
 		fprintf(stderr, "Invalid SNR parameters.\n");
 		return EXIT_FAILURE;
 	}
-	if (FRAME_NUM <= 0)
-	{
-		fprintf(stderr, "Invalid FRAME_NUM: must be greater than 0.\n");
-		return EXIT_FAILURE;
-	}
 
 	/* ==================== 参数及变量定义 ==================== */
 
-	enum { N = 2 * (K + 3) };
 	const double R = (double)K / N;
 	static int message[K], de_message[K];
 	static int codeword[N], re_codeword[N];

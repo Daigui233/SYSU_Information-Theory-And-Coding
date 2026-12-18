@@ -1,9 +1,6 @@
 #ifndef COURSEWORK_DECODER_H
 #define COURSEWORK_DECODER_H
 
-/* 译码器支持的最大有效信息序列长度 */
-#define MAX_INFO_LENGTH 10000
-
 /* 保留 main.c 使用的硬判决译码占位接口。 */
 void decoder(const int re_codeword[], int codeword_length, int de_message[], int info_length);
 
@@ -12,6 +9,16 @@ typedef struct {
     int input;       // 幸存分支对应的输入位
     double PM;       // 到达当前节点的最小累计路径度量
 } Survivor;
+
+/* ==================== 译码器外部数组声明 ==================== */
+
+/* Viterbi 幸存路径表 */
+extern Survivor survivor_table[][8];
+
+/* BCJR 转移度量及前后向递推表 */
+extern double Gamma[][4];
+extern double A[][8];
+extern double B[][8];
 
 typedef enum {
     VITERBI_HARD,  /* 硬判决，使用解调后的比特 re_codeword */

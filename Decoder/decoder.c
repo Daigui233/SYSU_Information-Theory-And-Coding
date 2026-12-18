@@ -4,8 +4,6 @@
 #include <math.h>
 #include <stdio.h>
 
-#define MAX_T (MAX_INFO_LENGTH + 3)
-
 /* 保留 main.c 使用的硬判决译码入口。 */
 void decoder(const int re_codeword[], int codeword_length, int de_message[], int info_length)
 {
@@ -102,14 +100,12 @@ void Viterbi_decoder(const int re_codeword[], const double rx_symbol[][2],
 {
     /* ==================== 参数及变量定义 ==================== */
 
-    /* 第 0 行为初始状态，第 1~T 行保存各时刻的幸存路径。 */
-    static Survivor survivor_table[MAX_T + 1][8];
     int T = codeword_length / 2;
     double BM[4];
 
     /* ==================== 幸存路径表初始化 ==================== */
 
-    /* 编码器从零状态出发，初始时刻没有前驱分支；第 1~T 行将在 Trellis 遍历中逐行覆盖。 */
+    /* 第 0 行为初始状态，编码器从零状态出发，没有前驱分支；第 1~T 行将在 Trellis 遍历中逐行覆盖。 */
     for (int s = 0; s < 8; s++)
     {
         survivor_table[0][s].prev_state = -1;
@@ -225,12 +221,11 @@ static void BCJR_backward(const double Gamma[4],
     }
 }
 
-/* 根据分支起点的 A_curr、转移度量 Gamma 和终点的 B_next，计算输入位为 0 和 1 的后验概率并判决。 */
+/* 根据分支起点的 A_curr、转移度量 Gamma 和终点的 B_next，计算并输出输入位为 0 和 1 的后验概率。 */
 static void BCJR_posterior_prob_cal(const double Gamma[4],
                                     const double A_curr[8],
                                     const double B_next[8],
-                                    double posterior_prob[2],
-                                    int *decoded_bit)
+                                    double posterior_prob[2])
 {
     /* 初始化两条后验权重（归一化前的后验“概率”）*/
     double posterior_weight0 = 0.0, posterior_weight1 = 0.0;    
@@ -254,22 +249,11 @@ static void BCJR_posterior_prob_cal(const double Gamma[4],
         fprintf(stderr, "BCJR_posterior_prob_cal: invalid sum.\n");
         posterior_prob[0] = NAN;
         posterior_prob[1] = NAN;
-
-        if (decoded_bit != NULL)
-            *decoded_bit = -1;
-
         return;
     }
     /* 正常情况，由后验权重归一化计算后验概率 */
     posterior_prob[0] = posterior_weight0 / sum;
     posterior_prob[1] = posterior_weight1 / sum;
-
-    /* 最大后验概率判决，直接比较，没有必要上LLR */
-    if (decoded_bit != NULL)
-    {
-        /* 有一个小细节，这里取等了，如果两个后验概率相等，理论上可以随便取，这里就取了0 */
-        *decoded_bit = (posterior_weight0 >= posterior_weight1) ? 0 : 1;
-    }
 }
 
 /*
@@ -277,6 +261,7 @@ static void BCJR_posterior_prob_cal(const double Gamma[4],
  * 独立译码用长度为 2 的局部数组暂存当前位的后验概率，Turbo 分量译码输出 Pp 供外部提取外信息。
  * 尾比特阶段统一使用等权重，不访问 Pa 和 Pp。
  */
+/* 总体 BCJR 译码函数 */
 void BCJR_decoder(const double rx_symbol[][2],
                   int codeword_length,
                   int de_message[],
@@ -286,7 +271,74 @@ void BCJR_decoder(const double rx_symbol[][2],
                   double Pp[][2],
                   BCJRMode mode)
 {
-    
+    /* ==================== 参数及变量定义 ==================== */
+
+    int T = codeword_length / 2;    // enum无法通过extern传递，故在此重新定义
+    const double default_Pa[2] = {0.5, 0.5};  // 默认等概先验
+
+    /* ==================== 前后向概率初始化 ==================== */
+
+    for (int i = 0; i < 8; i++)
+    {
+        A[0][i] = (i == 0) ? 1.0 : 0.0;  // 零状态起始
+        B[T][i] = (i == 0) ? 1.0 : 0.0;  // 零状态终止
+    }
+
+    /* ==================== 单步转移度量计算 ==================== */
+
+    for (int t = 0; t < T; t++)
+    {
+        const double *current_Pa = default_Pa;
+
+        // Turbo 迭代译码时读取外部提供的先验概率，尾比特仍使用等权先验
+        if (mode == BCJR_TURBO && t < info_length)
+        {
+            current_Pa = Pa[t];
+        }
+
+        BCJR_Gamma_cal(&rx_symbol[2 * t], N0, current_Pa, Gamma[t]);
+    }
+
+    /* ==================== 前向递推 ==================== */
+
+    for (int t = 0; t < T; t++)
+    {
+        BCJR_forward(Gamma[t], A[t], A[t + 1]);
+    }
+
+    /* ==================== 后向递推 ==================== */
+
+    for (int t = T - 1; t >= 0; t--)
+    {
+        BCJR_backward(Gamma[t], B[t + 1], B[t]);
+    }
+
+    /* ==================== 后验概率计算及判决 ==================== */
+
+    for (int t = 0; t < info_length; t++)
+    {
+        if (mode == BCJR_ONLY)
+        {
+            // 独立 BCJR 译码，直接输出硬判决结果
+            double posterior_prob[2];
+
+            BCJR_posterior_prob_cal(Gamma[t], A[t], B[t + 1], posterior_prob);
+
+            /* 最大后验概率判决，直接比较，没有必要上LLR */
+            if (!isfinite(posterior_prob[0]) || !isfinite(posterior_prob[1]))
+                de_message[t] = -1;
+            else
+            {
+                /* 有一个小细节，这里取等了，如果两个后验概率相等，理论上可以随便取，这里就取了0 */
+                de_message[t] = (posterior_prob[0] >= posterior_prob[1]) ? 0 : 1;
+            }
+        }
+        else
+        {
+            // Turbo 分量译码，输出后验概率供后续提取外信息
+            BCJR_posterior_prob_cal(Gamma[t], A[t], B[t + 1], Pp[t]);
+        }
+    }
 }
 
 /* ================================== Turbo 译码 ================================== */
