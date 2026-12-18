@@ -2,9 +2,9 @@
 #include "../Trellis/trellis.h"
 
 #include <math.h>
-#include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
+
+#define MAX_T (MAX_INFO_LENGTH + 3)
 
 /* 保留 main.c 使用的硬判决译码入口。 */
 void decoder(const int re_codeword[], int codeword_length, int de_message[], int info_length)
@@ -100,30 +100,16 @@ void Viterbi_decoder(const int re_codeword[], const double rx_symbol[][2],
                      int codeword_length, int de_message[], int info_length,
                      ViterbiMode mode)
 {
-    /* ========== 参数及变量定义 =========== */
-
-    int T = codeword_length / 2; 
-    double BM[4];  
-
-    if (codeword_length < 0 || codeword_length % 2 != 0 ||
-        info_length < 0 || info_length != T - 3 ||
-        (size_t)(T + 1) > SIZE_MAX / sizeof(Survivor[8]))
-    {
-        fprintf(stderr, "Viterbi: invalid frame length.\n");
-        return;
-    }   // 安全冗余
-
-    /* ======== 幸存路径表的创建及初始化（动态调用，可以直接运行main后终端更改参数） ======== */
+    /* ==================== 参数及变量定义 ==================== */
 
     /* 第 0 行为初始状态，第 1~T 行保存各时刻的幸存路径。 */
-    Survivor (*survivor_table)[8] = malloc((T + 1) * sizeof(*survivor_table));
-    if (survivor_table == NULL)
-    {
-        fprintf(stderr, "Viterbi: failed to allocate survivor table.\n");
-        return;
-    }
+    static Survivor survivor_table[MAX_T + 1][8];
+    int T = codeword_length / 2;
+    double BM[4];
 
-    /* 编码器从零状态出发，初始时刻没有前驱分支。 */
+    /* ==================== 幸存路径表初始化 ==================== */
+
+    /* 编码器从零状态出发，初始时刻没有前驱分支；第 1~T 行将在 Trellis 遍历中逐行覆盖。 */
     for (int s = 0; s < 8; s++)
     {
         survivor_table[0][s].prev_state = -1;
@@ -131,26 +117,22 @@ void Viterbi_decoder(const int re_codeword[], const double rx_symbol[][2],
         survivor_table[0][s].PM = (s == 0) ? 0.0 : INFINITY;
     }
 
-    /* =========== Trellis 遍历 =========== */
+    /* ==================== Trellis 遍历 ==================== */
 
     for (int t = 0; t < T; t++)
     {
         /* 传入首地址，BM计算器内把首地址对应的两位存入对应received内 */
         if (mode == VITERBI_HARD)
-            Viterbi_hard_BM_cal(&re_codeword[2 * t], BM); 
+            Viterbi_hard_BM_cal(&re_codeword[2 * t], BM);
         else
-            Viterbi_soft_BM_cal(&rx_symbol[2 * t], BM); 
+            Viterbi_soft_BM_cal(&rx_symbol[2 * t], BM);
 
         Viterbi_PM_cal(BM, survivor_table[t], survivor_table[t + 1]);
     }
 
-    /* =========== 幸存路径回溯 =========== */
+    /* ==================== 幸存路径回溯 ==================== */
 
     Viterbi_traceback(survivor_table, info_length, de_message);
-
-    /* =========== 内存释放 =========== */
-
-    free(survivor_table);
 }
 
 

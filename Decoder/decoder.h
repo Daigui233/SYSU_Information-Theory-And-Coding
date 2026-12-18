@@ -1,6 +1,9 @@
 #ifndef COURSEWORK_DECODER_H
 #define COURSEWORK_DECODER_H
 
+/* 译码器支持的最大有效信息序列长度 */
+#define MAX_INFO_LENGTH 10000
+
 /* 保留 main.c 使用的硬判决译码占位接口。 */
 void decoder(const int re_codeword[], int codeword_length, int de_message[], int info_length);
 
