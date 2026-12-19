@@ -19,8 +19,8 @@
  * 0 : RSC + Hard-decision Viterbi
  * 1 : RSC + Soft-decision Viterbi
  * 2 : RSC + BCJR
- * 3 : Turbo 未打孔（待实现）
- * 4 : Turbo 交替打孔（待实现）
+ * 3 : Turbo 未打孔（译码待实现）
+ * 4 : Turbo 交替打孔（译码待实现）
  */
 #define MODE        0
 
@@ -43,7 +43,11 @@
 #if K <= 0
 #error "K must be a positive integer."
 #endif
-#if K > (INT_MAX / 2) - 3
+#if MODE == 3 && K > (INT_MAX - 12) / 3
+#error "K is too large and causes int overflow in N = 3 * K + 12."
+#elif MODE == 4 && K > (INT_MAX - 12) / 2
+#error "K is too large and causes int overflow in N = 2 * K + 12."
+#elif K > (INT_MAX / 2) - 3
 #error "K is too large and causes int overflow in N = 2 * (K + 3)."
 #endif
 #if FRAME_NUM <= 0 || FRAME_NUM > LLONG_MAX - 1
@@ -54,8 +58,20 @@
 
 enum {
 	T = K + 3,       // 包含尾比特的 Trellis 长度
-	N = 2 * T        // 实际发送码字长度
+#if MODE == 3
+	N = 3 * K + 12   // Turbo 未打孔
+#elif MODE == 4
+	N = 2 * K + 12   // Turbo 交替打孔
+#else
+	N = 2 * T        // 独立 RSC
+#endif
 };
+
+/* ==================== Turbo 编码器数组定义 ==================== */
+
+int interleaved_message[K];  // 交织后的信息序列
+int codeword1[2 * T];        // 第一路 RSC 编码输出
+int codeword2[2 * T];        // 第二路 RSC 编码输出
 
 /* ==================== 译码器数组定义 ==================== */
 
