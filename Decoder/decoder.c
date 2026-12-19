@@ -134,90 +134,224 @@ void Viterbi_decoder(const int re_codeword[], const double rx_symbol[][2],
 
 /* ================================== BCJR 译码 ================================== */
 
-/* 计算当前时刻的信道似然及单步转移概率Gamma */
+/* 对数域加法：Log-MAP 计算 Jacobian 修正项，Max-Log-MAP 舍弃修正项直接取最大值。 */
+static double BCJR_max_star(double x, double y, MAPMode map_mode)
+{
+    /* 我不会，但是感觉是用log的八股文：处理特殊情况，避免 log1p(exp(-|x-y|)) 出现 NaN 或 Inf */
+    if (isnan(x) || isnan(y))
+        return NAN;
+    if (x == -INFINITY)
+        return y;
+    if (y == -INFINITY)
+        return x;
+
+    /* 计算对数域对应的概率域加法结果 */
+    double max_val = (x > y) ? x : y;
+    if (map_mode == MAP_LOG)
+        return max_val + log1p(exp(-fabs(x - y)));  // log-map含有修正项
+    else
+        return max_val;
+}
+
+/* 计算当前时刻的信道似然及单步转移度量 Gamma */
 static void BCJR_Gamma_cal(const double received[2][2],
                            double N0, const double Pa[2],
-                           double Gamma[4])
+                           double Gamma[4], MAPMode map_mode)
 {
-    /* 变量定义 */
-    double Pch_u[2];  // 系统位的信道似然
-    double Pch_p[2];  // 校验位的信道似然
     double x_u = received[0][0], y_u = received[0][1]; // 系统位接收符号的实部和虚部
     double x_p = received[1][0], y_p = received[1][1]; // 校验位接收符号的实部和虚部
 
-    /* 信道似然计算，假定发送 0 和 1 时的 BPSK 符号分别为 (1, 0) 和 (-1, 0) */
-    Pch_u[0] = exp(-((x_u - 1) * (x_u - 1) + y_u * y_u) / N0);
-    Pch_u[1] = exp(-((x_u + 1) * (x_u + 1) + y_u * y_u) / N0);
-    Pch_p[0] = exp(-((x_p - 1) * (x_p - 1) + y_p * y_p) / N0);
-    Pch_p[1] = exp(-((x_p + 1) * (x_p + 1) + y_p * y_p) / N0);
+    if (map_mode == MAP_PROB)
+    {
+        /* ==================== 概率域 MAP ==================== */
 
-    /* 单步转移概率计算，按系统位选取当前信息位的先验概率 */
-    Gamma[0] = Pa[0] * Pch_u[0] * Pch_p[0];  // 转移边 output = 00
-    Gamma[1] = Pa[0] * Pch_u[0] * Pch_p[1];  // 转移边 output = 01
-    Gamma[2] = Pa[1] * Pch_u[1] * Pch_p[0];  // 转移边 output = 10
-    Gamma[3] = Pa[1] * Pch_u[1] * Pch_p[1];  // 转移边 output = 11
+        /* 变量定义 */
+        double Pch_u[2];  // 系统位的信道似然
+        double Pch_p[2];  // 校验位的信道似然
+
+        /* 信道似然计算，假定发送 0 和 1 时的 BPSK 符号分别为 (1, 0) 和 (-1, 0) */
+        Pch_u[0] = exp(-((x_u - 1) * (x_u - 1) + y_u * y_u) / N0);
+        Pch_u[1] = exp(-((x_u + 1) * (x_u + 1) + y_u * y_u) / N0);
+        Pch_p[0] = exp(-((x_p - 1) * (x_p - 1) + y_p * y_p) / N0);
+        Pch_p[1] = exp(-((x_p + 1) * (x_p + 1) + y_p * y_p) / N0);
+
+        /* 单步转移概率计算，按系统位选取当前信息位的先验概率 */
+        Gamma[0] = Pa[0] * Pch_u[0] * Pch_p[0];  // 转移边 output = 00
+        Gamma[1] = Pa[0] * Pch_u[0] * Pch_p[1];  // 转移边 output = 01
+        Gamma[2] = Pa[1] * Pch_u[1] * Pch_p[0];  // 转移边 output = 10
+        Gamma[3] = Pa[1] * Pch_u[1] * Pch_p[1];  // 转移边 output = 11
+    }
+    else
+    {
+        /* ==================== Log-MAP / Max-Log-MAP（两者处理方法一样） ==================== */
+
+        double log_Pa[2];     // 信息位的对数先验概率
+        double log_Pch_u[2];  // 系统位的对数信道似然
+        double log_Pch_p[2];  // 校验位的对数信道似然
+
+        /* 对数先验概率计算，先验概率为 0 时对数度量为 -INFINITY，小于零无效NAN（not a number） */
+        log_Pa[0] = (Pa[0] > 0.0) ? log(Pa[0]) : ((Pa[0] == 0.0) ? -INFINITY : NAN);
+        log_Pa[1] = (Pa[1] > 0.0) ? log(Pa[1]) : ((Pa[1] == 0.0) ? -INFINITY : NAN);
+
+        /* 对数信道似然计算，直接计算指数项，避免先 exp 再 log */
+        log_Pch_u[0] = -((x_u - 1) * (x_u - 1) + y_u * y_u) / N0;
+        log_Pch_u[1] = -((x_u + 1) * (x_u + 1) + y_u * y_u) / N0;
+        log_Pch_p[0] = -((x_p - 1) * (x_p - 1) + y_p * y_p) / N0;
+        log_Pch_p[1] = -((x_p + 1) * (x_p + 1) + y_p * y_p) / N0;
+
+        /* 单步对数转移度量计算 */
+        Gamma[0] = log_Pa[0] + log_Pch_u[0] + log_Pch_p[0];  // 转移边 output = 00
+        Gamma[1] = log_Pa[0] + log_Pch_u[0] + log_Pch_p[1];  // 转移边 output = 01
+        Gamma[2] = log_Pa[1] + log_Pch_u[1] + log_Pch_p[0];  // 转移边 output = 10
+        Gamma[3] = log_Pa[1] + log_Pch_u[1] + log_Pch_p[1];  // 转移边 output = 11
+    }
 }
 
 /* 通过 backward_table 查询入边，结合 A_prev 和 Gamma 递推并归一化 A_curr。 */
 static void BCJR_forward(const double Gamma[4],
-                         const double A_prev[8], double A_curr[8])
+                         const double A_prev[8], double A_curr[8],
+                         MAPMode map_mode)
 {
-    double sum = 0.0; // 累积概率和为归一化准备
-
-    /* 前向递推，遍历每个目的状态的两条入边 */
-    for (int i = 0; i < 8; i++)
+    if (map_mode == MAP_PROB)
     {
-        BackwardTransition edge0 = backward_table[i][0];
-        BackwardTransition edge1 = backward_table[i][1];
+        /* ==================== 概率域 MAP ==================== */
 
-        A_curr[i] = A_prev[edge0.prev_state] * Gamma[edge0.output]
-                  + A_prev[edge1.prev_state] * Gamma[edge1.output];
+        double sum = 0.0; // 累积概率和为归一化准备
 
-        sum += A_curr[i];
+        /* 前向递推，遍历每个目的状态的两条入边 */
+        for (int i = 0; i < 8; i++)
+        {
+            BackwardTransition edge0 = backward_table[i][0];
+            BackwardTransition edge1 = backward_table[i][1];
+
+            A_curr[i] = A_prev[edge0.prev_state] * Gamma[edge0.output]
+                      + A_prev[edge1.prev_state] * Gamma[edge1.output];
+
+            sum += A_curr[i];
+        }
+
+        /* 对当前时刻的 8 个状态统一归一化 */
+        if (sum <= 0.0 || !isfinite(sum))
+        {
+            fprintf(stderr, "BCJR_forward: invalid sum.\n");
+            return;
+        }   // 虽然归一化能够缓解下溢，但仍然需要检查 sum 是否有效，避免除以 0 或者非有限数。
+
+        for (int i = 0; i < 8; i++)
+        {
+            A_curr[i] /= sum;
+        }
     }
-
-    /* 对当前时刻的 8 个状态统一归一化 */
-    if (sum <= 0.0 || !isfinite(sum))
+    else
     {
-        fprintf(stderr, "BCJR_forward: invalid sum.\n");
-        return;
-    }   // 虽然归一化能够缓解下溢，但仍然需要检查 sum 是否有效，避免除以 0 或者非有限数。
+        /* ==================== Log-MAP / Max-Log-MAP ==================== */
 
-    for (int i = 0; i < 8; i++)
-    {
-        A_curr[i] /= sum;
+        /* 用 max_val 归一化只需极低的比较和减法开销，就能在不改变状态相对
+        差值（不影响译码结果）的前提下，把每拍最大值锁在 0、避免 -∞ 异常，
+        同时彻底防止溢出和长帧精度丢失 */
+
+        double max_val = -INFINITY; // 记录当前时刻最大对数度量，为归一化准备
+
+        /* 对数域前向递推，遍历每个目的状态的两条入边 */
+        for (int i = 0; i < 8; i++)
+        {
+            BackwardTransition edge0 = backward_table[i][0];
+            BackwardTransition edge1 = backward_table[i][1];
+
+            double path0 = A_prev[edge0.prev_state] + Gamma[edge0.output];
+            double path1 = A_prev[edge1.prev_state] + Gamma[edge1.output];
+
+            A_curr[i] = BCJR_max_star(path0, path1, map_mode);
+
+            if (A_curr[i] > max_val)
+                max_val = A_curr[i];    // 更新对应的最大值，为归一化做准备
+        }
+
+        /* 对当前时刻的 8 个状态统一减去最大值完成归一化
+         *（原理：同减 max_val 等于将概率域中最大度量的值归一化） */
+        if (!isfinite(max_val))
+        {
+            fprintf(stderr, "BCJR_forward: invalid max_val.\n");
+            return;
+        }
+
+        for (int i = 0; i < 8; i++)
+        {
+            if (A_curr[i] != -INFINITY)
+                A_curr[i] -= max_val;   // 归一化处理
+        }
     }
 }
 
 
 /* 通过 forward_table 查询出边，结合 B_next 和 Gamma 递推并归一化 B_curr。 */
 static void BCJR_backward(const double Gamma[4],
-                          const double B_next[8], double B_curr[8])
+                          const double B_next[8], double B_curr[8],
+                          MAPMode map_mode)
 {
-    double sum = 0.0;
-
-    /* 后向递推，遍历每个起始状态的两条出边 */
-    for (int i = 0; i < 8; i++)
+    if (map_mode == MAP_PROB)
     {
-        ForwardTransition edge0 = forward_table[i][0];
-        ForwardTransition edge1 = forward_table[i][1];
+        /* ==================== 概率域 MAP ==================== */
 
-        B_curr[i] = B_next[edge0.next_state] * Gamma[edge0.output]
-                  + B_next[edge1.next_state] * Gamma[edge1.output];
+        double sum = 0.0;
 
-        sum += B_curr[i];
+        /* 后向递推，遍历每个起始状态的两条出边 */
+        for (int i = 0; i < 8; i++)
+        {
+            ForwardTransition edge0 = forward_table[i][0];
+            ForwardTransition edge1 = forward_table[i][1];
+
+            B_curr[i] = B_next[edge0.next_state] * Gamma[edge0.output]
+                      + B_next[edge1.next_state] * Gamma[edge1.output];
+
+            sum += B_curr[i];
+        }
+
+        /* 对当前时刻的 8 个状态统一归一化 */
+        if (sum <= 0.0 || !isfinite(sum))
+        {
+            fprintf(stderr, "BCJR_backward: invalid sum.\n");
+            return;
+        }   // 虽然归一化能够缓解下溢，但仍然需要检查 sum 是否有效，避免除以 0 或者非有限数。
+
+        for (int i = 0; i < 8; i++)
+        {
+            B_curr[i] /= sum;
+        }
     }
-
-    /* 对当前时刻的 8 个状态统一归一化 */
-    if (sum <= 0.0 || !isfinite(sum))
+    else
     {
-        fprintf(stderr, "BCJR_backward: invalid sum.\n");
-        return;
-    }   // 虽然归一化能够缓解下溢，但仍然需要检查 sum 是否有效，避免除以 0 或者非有限数。
+        /* ==================== Log-MAP / Max-Log-MAP（整体逻辑同forward） ==================== */
 
-    for (int i = 0; i < 8; i++)
-    {
-        B_curr[i] /= sum;
+        double max_val = -INFINITY; // 记录当前时刻最大对数度量，为归一化准备
+
+        /* 对数域后向递推，遍历每个起始状态的两条出边 */
+        for (int i = 0; i < 8; i++)
+        {
+            ForwardTransition edge0 = forward_table[i][0];
+            ForwardTransition edge1 = forward_table[i][1];
+
+            double path0 = B_next[edge0.next_state] + Gamma[edge0.output];
+            double path1 = B_next[edge1.next_state] + Gamma[edge1.output];
+
+            B_curr[i] = BCJR_max_star(path0, path1, map_mode);
+
+            if (B_curr[i] > max_val)
+                max_val = B_curr[i];
+        }
+
+        /* 对当前时刻的 8 个状态统一减去最大值完成归一化 */
+        if (!isfinite(max_val))
+        {
+            fprintf(stderr, "BCJR_backward: invalid max_val.\n");
+            return;
+        }
+
+        for (int i = 0; i < 8; i++)
+        {
+            if (B_curr[i] != -INFINITY)
+                B_curr[i] -= max_val;
+        }
     }
 }
 
@@ -225,35 +359,82 @@ static void BCJR_backward(const double Gamma[4],
 static void BCJR_posterior_prob_cal(const double Gamma[4],
                                     const double A_curr[8],
                                     const double B_next[8],
-                                    double posterior_prob[2])
+                                    double posterior_prob[2],
+                                    MAPMode map_mode)
 {
-    /* 初始化两条后验权重（归一化前的后验“概率”）*/
-    double posterior_weight0 = 0.0, posterior_weight1 = 0.0;    
-
-    /* 遍历所有起始状态，分别累加输入为 0 和 1 的路径权重 */
-    for (int i = 0; i < 8; i++)
+    if (map_mode == MAP_PROB)
     {
-        ForwardTransition edge0 = forward_table[i][0];
-        ForwardTransition edge1 = forward_table[i][1];
+        /* ==================== 概率域 MAP ==================== */
 
-        posterior_weight0 += A_curr[i] * Gamma[edge0.output] * B_next[edge0.next_state];
-        posterior_weight1 += A_curr[i] * Gamma[edge1.output] * B_next[edge1.next_state];
+        /* 初始化两条后验权重（归一化前的后验“概率”）*/
+        double posterior_weight0 = 0.0, posterior_weight1 = 0.0;    
+
+        /* 遍历所有起始状态，分别累加输入为 0 和 1 的路径权重 */
+        for (int i = 0; i < 8; i++)
+        {
+            ForwardTransition edge0 = forward_table[i][0];
+            ForwardTransition edge1 = forward_table[i][1];
+
+            posterior_weight0 += A_curr[i] * Gamma[edge0.output] * B_next[edge0.next_state];
+            posterior_weight1 += A_curr[i] * Gamma[edge1.output] * B_next[edge1.next_state];
+        }
+
+        /* 后验概率归一化 */
+        double sum = posterior_weight0 + posterior_weight1;
+
+        /* 同上，归一化缓解了下溢，但仍然需要检查 sum 是否有效，避免除以 0 或者非有限数。（说实话这我真想不到） */
+        if (sum <= 0.0 || !isfinite(sum))
+        {
+            fprintf(stderr, "BCJR_posterior_prob_cal: invalid sum.\n");
+            posterior_prob[0] = NAN;
+            posterior_prob[1] = NAN;
+            return;
+        }
+        /* 正常情况，由后验权重归一化计算后验概率 */
+        posterior_prob[0] = posterior_weight0 / sum;
+        posterior_prob[1] = posterior_weight1 / sum;
     }
-
-    /* 后验概率归一化 */
-    double sum = posterior_weight0 + posterior_weight1;
-
-    /* 同上，归一化缓解了下溢，但仍然需要检查 sum 是否有效，避免除以 0 或者非有限数。（说实话这我真想不到） */
-    if (sum <= 0.0 || !isfinite(sum))
+    else
     {
-        fprintf(stderr, "BCJR_posterior_prob_cal: invalid sum.\n");
-        posterior_prob[0] = NAN;
-        posterior_prob[1] = NAN;
-        return;
+        /* ==================== Log-MAP / Max-Log-MAP ==================== */
+
+        /* 初始化两条对数后验权重（概率域为0，log 域为 -INFINITY） */
+        double posterior_weight0 = -INFINITY, posterior_weight1 = -INFINITY;
+
+        /* 遍历所有起始状态，分别按 max* 合并输入为 0 和 1 的路径对数权重 */
+        for (int i = 0; i < 8; i++)
+        {
+            ForwardTransition edge0 = forward_table[i][0];
+            ForwardTransition edge1 = forward_table[i][1];
+
+            double path0 = A_curr[i] + Gamma[edge0.output] + B_next[edge0.next_state];
+            double path1 = A_curr[i] + Gamma[edge1.output] + B_next[edge1.next_state];
+
+            posterior_weight0 = BCJR_max_star(posterior_weight0, path0, map_mode);
+            posterior_weight1 = BCJR_max_star(posterior_weight1, path1, map_mode);
+        }
+
+        /* 平移减去较大值后再取指数，稳定转换为归一化的普通后验概率 */
+        double max_weight = (posterior_weight0 > posterior_weight1)
+                          ? posterior_weight0 : posterior_weight1;
+
+        if (isnan(posterior_weight0) || isnan(posterior_weight1) || !isfinite(max_weight))
+        {
+            fprintf(stderr, "BCJR_posterior_prob_cal: invalid weight.\n");
+            posterior_prob[0] = NAN;
+            posterior_prob[1] = NAN;
+            return;
+        }
+
+        /* 先在对数域中取大补偿后再转移到概率域归一化 */
+        double weight0 = (posterior_weight0 == -INFINITY) ? 0.0 : exp(posterior_weight0 - max_weight);
+        double weight1 = (posterior_weight1 == -INFINITY) ? 0.0 : exp(posterior_weight1 - max_weight);
+        double sum = weight0 + weight1;
+        
+        /* 得到概率域归一化后验概率 */
+        posterior_prob[0] = weight0 / sum;
+        posterior_prob[1] = weight1 / sum;
     }
-    /* 正常情况，由后验权重归一化计算后验概率 */
-    posterior_prob[0] = posterior_weight0 / sum;
-    posterior_prob[1] = posterior_weight1 / sum;
 }
 
 /*
@@ -269,7 +450,8 @@ void BCJR_decoder(const double rx_symbol[][2],
                   double N0,
                   const double Pa[][2],
                   double Pp[][2],
-                  BCJRMode mode)
+                  BCJRMode mode,
+                  MAPMode map_mode)
 {
     /* ==================== 参数及变量定义 ==================== */
 
@@ -278,10 +460,25 @@ void BCJR_decoder(const double rx_symbol[][2],
 
     /* ==================== 前后向概率初始化 ==================== */
 
-    for (int i = 0; i < 8; i++)
+    if (map_mode == MAP_PROB)
     {
-        A[0][i] = (i == 0) ? 1.0 : 0.0;  // 零状态起始
-        B[T][i] = (i == 0) ? 1.0 : 0.0;  // 零状态终止
+        /* ==================== 概率域 MAP ==================== */
+
+        for (int i = 0; i < 8; i++)
+        {
+            A[0][i] = (i == 0) ? 1.0 : 0.0;  // 零状态起始
+            B[T][i] = (i == 0) ? 1.0 : 0.0;  // 零状态终止
+        }
+    }
+    else
+    {
+        /* ==================== Log-MAP / Max-Log-MAP ==================== */
+
+        for (int i = 0; i < 8; i++)
+        {
+            A[0][i] = (i == 0) ? 0.0 : -INFINITY;  // 零状态起始
+            B[T][i] = (i == 0) ? 0.0 : -INFINITY;  // 零状态终止
+        }
     }
 
     /* ==================== 单步转移度量计算 ==================== */
@@ -296,21 +493,21 @@ void BCJR_decoder(const double rx_symbol[][2],
             current_Pa = Pa[t];
         }
 
-        BCJR_Gamma_cal(&rx_symbol[2 * t], N0, current_Pa, Gamma[t]);
+        BCJR_Gamma_cal(&rx_symbol[2 * t], N0, current_Pa, Gamma[t], map_mode);
     }
 
     /* ==================== 前向递推 ==================== */
 
     for (int t = 0; t < T; t++)
     {
-        BCJR_forward(Gamma[t], A[t], A[t + 1]);
+        BCJR_forward(Gamma[t], A[t], A[t + 1], map_mode);
     }
 
     /* ==================== 后向递推 ==================== */
 
     for (int t = T - 1; t >= 0; t--)
     {
-        BCJR_backward(Gamma[t], B[t + 1], B[t]);
+        BCJR_backward(Gamma[t], B[t + 1], B[t], map_mode);
     }
 
     /* ==================== 后验概率计算及判决 ==================== */
@@ -322,7 +519,7 @@ void BCJR_decoder(const double rx_symbol[][2],
             // 独立 BCJR 译码，直接输出硬判决结果
             double posterior_prob[2];
 
-            BCJR_posterior_prob_cal(Gamma[t], A[t], B[t + 1], posterior_prob);
+            BCJR_posterior_prob_cal(Gamma[t], A[t], B[t + 1], posterior_prob, map_mode);
 
             /* 最大后验概率判决，直接比较，没有必要上LLR */
             if (!isfinite(posterior_prob[0]) || !isfinite(posterior_prob[1]))
@@ -336,7 +533,7 @@ void BCJR_decoder(const double rx_symbol[][2],
         else
         {
             // Turbo 分量译码，输出后验概率供后续提取外信息
-            BCJR_posterior_prob_cal(Gamma[t], A[t], B[t + 1], Pp[t]);
+            BCJR_posterior_prob_cal(Gamma[t], A[t], B[t + 1], Pp[t], map_mode);
         }
     }
 }

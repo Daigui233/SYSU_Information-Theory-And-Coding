@@ -25,6 +25,14 @@
 #define MODE        0
 
 /*
+ * MAP 译码判决方式选择（仅 MODE = 2、3、4 生效）
+ * 0 : 概率域 MAP（MAP_PROB）
+ * 1 : 对数域 Log-MAP（MAP_LOG）
+ * 2 : 对数域 Max-Log-MAP（MAP_MAX_LOG）
+ */
+#define MAP_MODE    0
+
+/*
  * 信息序列长度 K
  * 独立 RSC 模式：K 为正整数，调试推荐 5，仿真推荐 100~10000。
  * Turbo 模式：K 仅允许使用 LTE 标准规定的 188 种交织长度。
@@ -97,6 +105,11 @@ int main(void)
 	if (MODE < 0 || MODE > 4)
 	{
 		fprintf(stderr, "Invalid MODE: %d. Valid modes are 0, 1, 2, 3, 4.\n", MODE);
+		return EXIT_FAILURE;
+	}
+	if (MODE >= 2 && (MAP_MODE < 0 || MAP_MODE > 2))
+	{
+		fprintf(stderr, "Invalid MAP_MODE: %d. Valid modes are 0, 1, 2.\n", MAP_MODE);
 		return EXIT_FAILURE;
 	}
 
@@ -222,7 +235,7 @@ int main(void)
 				break;
 			case 2:
 				BCJR_decoder(rx_symbol, N, de_message, K, N0,
-							 NULL, NULL, BCJR_ONLY);
+							 NULL, NULL, BCJR_ONLY, (MAPMode)MAP_MODE);
 				break;
 			default:
 				break;

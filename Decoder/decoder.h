@@ -38,11 +38,18 @@ typedef enum {
     BCJR_TURBO   /* Turbo 分量译码 */
 } BCJRMode;
 
+typedef enum {
+    MAP_PROB,     /* 概率域 MAP */
+    MAP_LOG,      /* 对数域 Log-MAP */
+    MAP_MAX_LOG   /* 对数域 Max-Log-MAP */
+} MAPMode;
+
 /*
  * rx_symbol 包含 codeword_length 个接收符号（含尾比特），每行依次为实部和虚部。
- * info_length 为有效信息位数，N0 为信道噪声功率谱密度参数，mode 选择译码模式。
- * BCJR_ONLY 下 Pa 和 Pp 均传 NULL，使用等概先验 {0.5, 0.5}，硬判决结果写入 de_message。
- * BCJR_TURBO 下 de_message 传 NULL，从 Pa[t] 读取先验概率，将后验概率写入 Pp[t]。
+ * info_length 为有效信息位数，N0 为信道噪声功率谱密度参数。
+ * mode 选择独立译码或 Turbo 分量译码，map_mode 选择概率域、Log-MAP 或 Max-Log-MAP。
+ * BCJR_ONLY 下 Pa 和 Pp 均传 NULL，使用等概先验，硬判决结果写入 de_message。
+ * BCJR_TURBO 下 de_message 传 NULL，从 Pa[t] 读取先验信息，将后验信息写入 Pp[t]。
  * Pa 和 Pp 仅覆盖有效信息位，两列分别对应比特 0 和 1。
  */
 void BCJR_decoder(const double rx_symbol[][2],
@@ -52,6 +59,7 @@ void BCJR_decoder(const double rx_symbol[][2],
                   double N0,
                   const double Pa[][2],
                   double Pp[][2],
-                  BCJRMode mode);
+                  BCJRMode mode,
+                  MAPMode map_mode);
 
 #endif
