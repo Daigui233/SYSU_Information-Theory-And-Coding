@@ -1,5 +1,5 @@
 #include "encoder.h"
-#include "../Trellis/trellis.h"
+#include "../Tables/tables.h"
 
 // (1, 15/13) RSC卷积码编码器。约束长度 K = 4，生成多项式 G1 = 15 (1101)，G2 = 13 (1011)
 

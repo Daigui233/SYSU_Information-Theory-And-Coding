@@ -2,11 +2,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <limits.h>
+#include <stdint.h>
 #include <time.h>
 #include <math.h>
 
 #include "Encoder/encoder.h"
 #include "Decoder/decoder.h"
+#include "Tables/tables.h"
 #include "Channel/modulation.h"
 #include "Channel/awgn.h"
 
@@ -17,10 +19,22 @@
  * 0 : RSC + Hard-decision Viterbi
  * 1 : RSC + Soft-decision Viterbi
  * 2 : RSC + BCJR
+ * 3 : Turbo 未打孔（待实现）
+ * 4 : Turbo 交替打孔（待实现）
  */
 #define MODE        0
 
-#define K           1000    // 信息序列长度，正整数，调试推荐5，仿真推荐100~10000
+/*
+ * 信息序列长度 K
+ * 独立 RSC 模式：K 为正整数，调试推荐 5，仿真推荐 100~10000。
+ * Turbo 模式：K 仅允许使用 LTE 标准规定的 188 种交织长度。
+ *     40 ~  512  步长 8
+ *    528 ~ 1024  步长 16
+ *   1056 ~ 2048  步长 32
+ *   2112 ~ 6144  步长 64
+ *   调试推荐 40，仿真推荐 1024。
+ */
+#define K           1000
 #define SNR_START   -2.0    // 起始信噪比（dB），推荐-2.0
 #define SNR_END      6.0    // 终止信噪比（dB），须不小于起始值，推荐6.0
 #define SNR_STEP     1.0    // 信噪比步长（dB），须大于0，推荐0.5或1.0
@@ -53,15 +67,42 @@ double Gamma[T][4];
 double A[T + 1][8];
 double B[T + 1][8];
 
+/* ==================== 交织器数组定义 ==================== */
+
+static int interleave_map[K];    // 交织索引表
+static int deinterleave_map[K];  // 解交织索引表
+
 int main(void)
 {
 	/* ==================== 仿真参数合法性检查 ==================== */
 
-	if (MODE != 0 && MODE != 1 && MODE != 2)
+	int interleaver_index = -1;	// 初始化交织器表系数，不能选择0（0是表中有效值）
+
+	if (MODE < 0 || MODE > 4)
 	{
-		fprintf(stderr, "Invalid MODE: %d. Valid modes are 0, 1, 2.\n", MODE);
+		fprintf(stderr, "Invalid MODE: %d. Valid modes are 0, 1, 2, 3, 4.\n", MODE);
 		return EXIT_FAILURE;
 	}
+
+	/* 仅 Turbo 模式需要查找 LTE 交织器参数。 */
+	if (MODE == 3 || MODE == 4)
+	{
+		for (int i = 0; i < 188; i++)
+		{
+			if (interleaver_table[i].info_length == K)
+			{
+				interleaver_index = i;
+				break;
+			}
+		}
+		/* 如果没有找到对应的交织器参数，则报错并退出。 */
+		if (interleaver_index == -1)
+		{
+			fprintf(stderr, "Invalid Turbo length K = %d. Use one of the 188 LTE interleaver lengths.\n", K);
+			return EXIT_FAILURE;
+		}
+	}
+
 	if (!isfinite(SNR_START) || !isfinite(SNR_END) || !isfinite(SNR_STEP) ||
 		SNR_STEP <= 0.0 || SNR_END < SNR_START)
 	{
@@ -82,6 +123,27 @@ int main(void)
 	/* ==================== 仿真参数初始化 ==================== */
 
 	srand((unsigned int)time(NULL));
+
+	/* ==================== 交织器初始化 ==================== */
+
+	if (MODE == 3 || MODE == 4)
+	{
+		const int64_t f1 = interleaver_table[interleaver_index].f1;
+		const int64_t f2 = interleaver_table[interleaver_index].f2;
+
+		// 交织：interleaved[i] = original[interleave_map[i]]
+		// 解交织：original[i] = interleaved[deinterleave_map[i]]
+		for (i = 0; i < K; i++)
+		{
+			int j = (int)((f1 * i + f2 * i * i) % K);
+			interleave_map[i] = j;
+			deinterleave_map[j] = i;
+		}
+
+		fprintf(stderr, "Turbo MODE = %d is not implemented yet (K = %d, interleaver_index = %d).\n",
+				MODE, K, interleaver_index);
+		return EXIT_FAILURE;
+	}
 
 	/* ==================== SNR 循环 ==================== */
 

@@ -1,5 +1,5 @@
 #include "decoder.h"
-#include "../Trellis/trellis.h"
+#include "../Tables/tables.h"
 
 #include <math.h>
 #include <stdio.h>
