@@ -539,3 +539,189 @@ void BCJR_decoder(const double rx_symbol[][2],
 }
 
 /* ================================== Turbo 译码 ================================== */
+
+/*
+ * 根据接收到的 Turbo 码字符号序列，重构两路分量 RSC 译码器的接收符号序列。
+ * 编码过程细节体会：被打孔的校验位没有信道观测，将其接收符号填为 (0.0, 0.0) 后，
+ * 到 BPSK 符号 (+1, 0) 与 (-1, 0) 的距离严格相等，代入 BCJR_Gamma_cal() 后天然满足
+ * Pch_p[0] == Pch_p[1]（等价于各 0.5），无需额外修改 BCJR_Gamma_cal() 即可完成打孔恢复。
+ */
+static void Turbo_reconstruct(const double rx_symbol[][2],
+                              int info_length,
+                              const int interleave_map[],
+                              double rx_symbol1[][2],
+                              double rx_symbol2[][2],
+                              TurboMode mode)
+{
+    /* =============== 系统位及校验位拆分（含打孔恢复） =============== */
+
+    for (int i = 0; i < info_length; i++)
+    {
+        if (mode == TURBO_UNPUNCTURED)
+        {
+            // 未打孔码字排列：[u_i, p1_i, p2_i]
+            rx_symbol1[2 * i][0]     = rx_symbol[3 * i][0];
+            rx_symbol1[2 * i][1]     = rx_symbol[3 * i][1];
+
+            rx_symbol1[2 * i + 1][0] = rx_symbol[3 * i + 1][0];
+            rx_symbol1[2 * i + 1][1] = rx_symbol[3 * i + 1][1];
+
+            rx_symbol2[2 * i + 1][0] = rx_symbol[3 * i + 2][0];
+            rx_symbol2[2 * i + 1][1] = rx_symbol[3 * i + 2][1];
+        }
+        else
+        {
+            // 交替打孔码字排列：系统位始终保留，偶数下标保留第二路校验位，奇数下标保留第一路校验位
+            rx_symbol1[2 * i][0] = rx_symbol[2 * i][0];
+            rx_symbol1[2 * i][1] = rx_symbol[2 * i][1];
+
+            if (i % 2 == 0)
+            {
+                // 第一路校验位被打孔，补 (0.0, 0.0) 等效于 Pch_p = {0.5, 0.5}
+                rx_symbol1[2 * i + 1][0] = 0.0;
+                rx_symbol1[2 * i + 1][1] = 0.0;
+
+                rx_symbol2[2 * i + 1][0] = rx_symbol[2 * i + 1][0];
+                rx_symbol2[2 * i + 1][1] = rx_symbol[2 * i + 1][1];
+            }
+            else
+            {
+                rx_symbol1[2 * i + 1][0] = rx_symbol[2 * i + 1][0];
+                rx_symbol1[2 * i + 1][1] = rx_symbol[2 * i + 1][1];
+
+                // 第二路校验位被打孔，补 (0.0, 0.0) 等效于 Pch_p = {0.5, 0.5}
+                rx_symbol2[2 * i + 1][0] = 0.0;
+                rx_symbol2[2 * i + 1][1] = 0.0;
+            }
+        }
+    }
+
+    /* =============== 第二路系统位交织 =============== */
+
+    // 第二路分量编码器对交织后的信息序列编码，因此将其系统位按 interleave_map 交织重构
+    for (int i = 0; i < info_length; i++)
+    {
+        int original_index = interleave_map[i];
+        rx_symbol2[2 * i][0] = rx_symbol1[2 * original_index][0];
+        rx_symbol2[2 * i][1] = rx_symbol1[2 * original_index][1];
+    }
+
+    /* =============== 终止序列拆分追加 =============== */
+
+    int rsc_tail_start = 2 * info_length;
+    int turbo_tail_start = (mode == TURBO_UNPUNCTURED) ? 3 * info_length : 2 * info_length;
+
+    // 两路终止序列各 6 个符号，均未打孔，按第一路、第二路的顺序依次追加
+    for (int i = 0; i < 6; i++)
+    {
+        rx_symbol1[rsc_tail_start + i][0] = rx_symbol[turbo_tail_start + i][0];
+        rx_symbol1[rsc_tail_start + i][1] = rx_symbol[turbo_tail_start + i][1];
+
+        rx_symbol2[rsc_tail_start + i][0] = rx_symbol[turbo_tail_start + 6 + i][0];
+        rx_symbol2[rsc_tail_start + i][1] = rx_symbol[turbo_tail_start + 6 + i][1];
+    }
+}
+
+/*
+ * 根据当前分量 BCJR 的后验概率 Pp、先验概率 Pa 和系统位接收符号，提取归一化的外信息 Pe。
+ * 公式：Pe(u_t = b) ∝ Pp(u_t = b) / (Pa(u_t = b) * Pch(u_t = b))。
+ *
+ * 数值夹紧保护说明（这个我真的想不到，Neon大人发力了，但是分析之后还是觉得是必要的，make sense）：
+ * 经过多轮迭代后，译码器对某些信息位高度确信，浮点计算可能将 Pp 或 Pa 截断为精确的 0.0 和 1.0。
+ * 此时直接求外信息会在概率域出现 0.0 / 0.0 = NaN，在对数域出现 (-INFINITY) - (-INFINITY) = NaN，
+ * 且下一轮若把精确的 0.0 当作先验传入 BCJR，会导致对应分支永远锁死。
+ * 因此在计算前后将概率夹紧在 [prob_floor, 1 - prob_floor] 内，几乎不影响正常数值精度，同时彻底避免 NaN 与锁死。
+ */
+static void Turbo_extrinsic_cal(const double rx_component[][2],
+                                int info_length,
+                                double N0,
+                                const double Pa[][2],
+                                const double Pp[][2],
+                                double Pe[][2],
+                                MAPMode map_mode)
+{
+    const double prob_floor = 1e-12;  // 概率下限保护阈值，避免 0/0 与 (-INFINITY)-(-INFINITY)
+
+    for (int t = 0; t < info_length; t++)
+    {
+        if (!isfinite(Pa[t][0]) || !isfinite(Pa[t][1]) ||
+            !isfinite(Pp[t][0]) || !isfinite(Pp[t][1]))
+        {
+            fprintf(stderr, "Turbo_extrinsic_cal: invalid Pa or Pp.\n");
+            Pe[t][0] = NAN;
+            Pe[t][1] = NAN;
+            continue;
+        }
+
+        /* 夹紧保护：防止 Pa 或 Pp 落到精确的 0.0 / 1.0 */
+        double pa0 = (Pa[t][0] < prob_floor) ? prob_floor : ((Pa[t][0] > 1.0 - prob_floor) ? (1.0 - prob_floor) : Pa[t][0]);
+        double pa1 = (Pa[t][1] < prob_floor) ? prob_floor : ((Pa[t][1] > 1.0 - prob_floor) ? (1.0 - prob_floor) : Pa[t][1]);
+        double pp0 = (Pp[t][0] < prob_floor) ? prob_floor : ((Pp[t][0] > 1.0 - prob_floor) ? (1.0 - prob_floor) : Pp[t][0]);
+        double pp1 = (Pp[t][1] < prob_floor) ? prob_floor : ((Pp[t][1] > 1.0 - prob_floor) ? (1.0 - prob_floor) : Pp[t][1]);
+
+        /* 当前分量译码器第 t 拍的系统位接收符号 */
+        double x_u = rx_component[2 * t][0];
+        double y_u = rx_component[2 * t][1];
+
+        /* 归一化前的外信息权重 */
+        double weight0, weight1;
+
+        if (map_mode == MAP_PROB)
+        {
+            /* ==================== 概率域 MAP ==================== */
+
+            double Pch_u[2];
+            Pch_u[0] = exp(-((x_u - 1) * (x_u - 1) + y_u * y_u) / N0);
+            Pch_u[1] = exp(-((x_u + 1) * (x_u + 1) + y_u * y_u) / N0);
+
+            double pa_pch0 = pa0 * Pch_u[0];
+            double pa_pch1 = pa1 * Pch_u[1];
+
+            if (pa_pch0 <= 0.0 || pa_pch1 <= 0.0 || !isfinite(pa_pch0) || !isfinite(pa_pch1))
+            {
+                fprintf(stderr, "Turbo_extrinsic_cal: invalid Pa * Pch.\n");
+                Pe[t][0] = NAN;
+                Pe[t][1] = NAN;
+                continue;
+            }
+
+            /* 概率域直接相除剔除先验与系统位信道似然 */
+            weight0 = pp0 / pa_pch0;
+            weight1 = pp1 / pa_pch1;
+        }
+        else
+        {
+            /* ==================== Log-MAP / Max-Log-MAP ==================== */
+
+            double log_Pch_u[2];
+            log_Pch_u[0] = -((x_u - 1) * (x_u - 1) + y_u * y_u) / N0;
+            log_Pch_u[1] = -((x_u + 1) * (x_u + 1) + y_u * y_u) / N0;
+
+            /* 对数域相减剔除先验与系统位信道似然：ln Pe = ln Pp - ln Pa - ln Pch_u */
+            double log_w0 = log(pp0) - log(pa0) - log_Pch_u[0];
+            double log_w1 = log(pp1) - log(pa1) - log_Pch_u[1];
+
+            /* 平移减去较大值后再取指数，稳定还原为普通权重 */
+            double max_w = (log_w0 > log_w1) ? log_w0 : log_w1;
+            weight0 = exp(log_w0 - max_w);
+            weight1 = exp(log_w1 - max_w);
+        }
+
+        /* 统一归一化并夹紧输出，供交织/解交织后作为下一路先验概率 */
+        double sum = weight0 + weight1;
+        if (sum <= 0.0 || !isfinite(sum))
+        {
+            fprintf(stderr, "Turbo_extrinsic_cal: invalid sum.\n");
+            Pe[t][0] = NAN;
+            Pe[t][1] = NAN;
+            continue;
+        }
+
+        double pe0 = weight0 / sum;
+        if (pe0 < prob_floor) pe0 = prob_floor;
+        if (pe0 > 1.0 - prob_floor) pe0 = 1.0 - prob_floor;
+
+        Pe[t][0] = pe0;
+        Pe[t][1] = 1.0 - pe0;
+    }
+}

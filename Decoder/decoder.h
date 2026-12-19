@@ -1,6 +1,8 @@
 #ifndef COURSEWORK_DECODER_H
 #define COURSEWORK_DECODER_H
 
+#include "../Encoder/encoder.h"
+
 /* 保留 main.c 使用的硬判决译码占位接口。 */
 void decoder(const int re_codeword[], int codeword_length, int de_message[], int info_length);
 
