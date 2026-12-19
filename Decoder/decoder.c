@@ -725,3 +725,83 @@ static void Turbo_extrinsic_cal(const double rx_component[][2],
         Pe[t][1] = 1.0 - pe0;
     }
 }
+
+/* 总体 Turbo 迭代译码函数 */
+void Turbo_decoder(const double rx_symbol[][2],
+                   int info_length,
+                   const int interleave_map[],
+                   const int deinterleave_map[],
+                   int de_message[],
+                   double N0,
+                   int iter_num,
+                   TurboMode turbo_mode,
+                   MAPMode map_mode)
+{
+    /* ==================== 参数及变量定义 ==================== */
+
+    int rsc_length = 2 * (info_length + 3);  // 单路 RSC 含尾比特的码字长度
+
+    /* ==================== 两路接收符号重构 ==================== */
+
+    Turbo_reconstruct(rx_symbol, info_length, interleave_map,
+                      rx_symbol1, rx_symbol2, turbo_mode);
+
+    /* ==================== 先验概率初始化 ==================== */
+
+    for (int i = 0; i < info_length; i++)
+    {
+        Pa[i][0] = 0.5;
+        Pa[i][1] = 0.5;
+    }
+
+    /* ==================== Turbo 迭代译码 ==================== */
+
+    for (int iter = 0; iter < iter_num; iter++)
+    {
+        /* 分量译码器 1：原始顺序 */
+        BCJR_decoder(rx_symbol1, rsc_length, NULL, info_length, N0,
+                     Pa, Pp, BCJR_TURBO, map_mode);
+
+        Turbo_extrinsic_cal(rx_symbol1, info_length, N0, Pa, Pp, Pe, map_mode);
+
+        // 将第一路外信息交织后，作为第二路分量译码器的先验概率
+        for (int i = 0; i < info_length; i++)
+        {
+            int origin = interleave_map[i];
+            Pa[i][0] = Pe[origin][0];
+            Pa[i][1] = Pe[origin][1];
+        }
+
+        /* 分量译码器 2：交织后顺序 */
+        BCJR_decoder(rx_symbol2, rsc_length, NULL, info_length, N0,
+                     Pa, Pp, BCJR_TURBO, map_mode);
+
+        // 非最后一轮时，提取第二路外信息并解交织送回第一路进入下一轮迭代
+        if (iter < iter_num - 1)
+        {
+            Turbo_extrinsic_cal(rx_symbol2, info_length, N0, Pa, Pp, Pe, map_mode);
+
+            for (int i = 0; i < info_length; i++)
+            {
+                int interleaved = deinterleave_map[i];
+                Pa[i][0] = Pe[interleaved][0];
+                Pa[i][1] = Pe[interleaved][1];
+            }
+        }
+    }
+
+    /* ==================== 解交织及最终判决 ==================== */
+
+    // 对最后一轮分量译码器 2 输出的后验概率解交织并硬判决
+    for (int i = 0; i < info_length; i++)
+    {
+        int interleaved = deinterleave_map[i];
+        double p0 = Pp[interleaved][0];
+        double p1 = Pp[interleaved][1];
+
+        if (!isfinite(p0) || !isfinite(p1))
+            de_message[i] = -1;
+        else
+            de_message[i] = (p0 >= p1) ? 0 : 1;
+    }
+}

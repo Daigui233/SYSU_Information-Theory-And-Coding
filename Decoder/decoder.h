@@ -22,6 +22,13 @@ extern double Gamma[][4];
 extern double A[][8];
 extern double B[][8];
 
+/* Turbo 两路接收符号及迭代概率表 */
+extern double rx_symbol1[][2];
+extern double rx_symbol2[][2];
+extern double Pa[][2];
+extern double Pp[][2];
+extern double Pe[][2];
+
 typedef enum {
     VITERBI_HARD,  /* 硬判决，使用解调后的比特 re_codeword */
     VITERBI_SOFT   /* 软判决，使用接收符号 rx_symbol */
@@ -63,5 +70,20 @@ void BCJR_decoder(const double rx_symbol[][2],
                   double Pp[][2],
                   BCJRMode mode,
                   MAPMode map_mode);
+
+/*
+ * rx_symbol 为接收到的 Turbo 码字符号序列（未打孔 3*K+12，交替打孔 2*K+12）。
+ * interleave_map / deinterleave_map 分别为长度为 info_length 的交织与解交织索引表。
+ * iter_num 为迭代轮次，turbo_mode 选择未打孔或交替打孔，map_mode 选择分量 BCJR 的计算域。
+ */
+void Turbo_decoder(const double rx_symbol[][2],
+                   int info_length,
+                   const int interleave_map[],
+                   const int deinterleave_map[],
+                   int de_message[],
+                   double N0,
+                   int iter_num,
+                   TurboMode turbo_mode,
+                   MAPMode map_mode);
 
 #endif

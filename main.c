@@ -19,8 +19,8 @@
  * 0 : RSC + Hard-decision Viterbi
  * 1 : RSC + Soft-decision Viterbi
  * 2 : RSC + BCJR
- * 3 : Turbo 未打孔（译码待实现）
- * 4 : Turbo 交替打孔（译码待实现）
+ * 3 : Turbo 未打孔
+ * 4 : Turbo 交替打孔
  */
 #define MODE        0
 
@@ -47,6 +47,7 @@
 #define SNR_END      6.0    // 终止信噪比（dB），须不小于起始值，推荐6.0
 #define SNR_STEP     1.0    // 信噪比步长（dB），须大于0，推荐0.5或1.0
 #define FRAME_NUM   10000   // 每个SNR下的仿真帧数，正整数，推荐1000~10000
+#define ITER_NUM    6       // Turbo 迭代轮次（仅 MODE = 3、4 生效），正整数，参考 MATLAB LTE 默认 6 轮
 
 #if K <= 0
 #error "K must be a positive integer."
@@ -60,6 +61,9 @@
 #endif
 #if FRAME_NUM <= 0 || FRAME_NUM > LLONG_MAX - 1
 #error "FRAME_NUM must be a positive integer within valid range."
+#endif
+#if ITER_NUM <= 0
+#error "ITER_NUM must be a positive integer."
 #endif
 
 /* ==================== 编码参数计算 ==================== */
@@ -90,6 +94,13 @@ Survivor survivor_table[T + 1][8];
 double Gamma[T][4];
 double A[T + 1][8];
 double B[T + 1][8];
+
+/* Turbo */
+double rx_symbol1[2 * T][2];
+double rx_symbol2[2 * T][2];
+double Pa[K][2];
+double Pp[K][2];
+double Pe[K][2];
 
 /* ==================== 交织器数组定义 ==================== */
 
@@ -168,10 +179,6 @@ int main(void)
 			interleave_map[i] = j;
 			deinterleave_map[j] = i;
 		}
-
-		fprintf(stderr, "Turbo MODE = %d is not implemented yet (K = %d, interleaver_index = %d).\n",
-				MODE, K, interleaver_index);
-		return EXIT_FAILURE;
 	}
 
 	/* ==================== SNR 循环 ==================== */
@@ -210,9 +217,20 @@ int main(void)
 				message[i] = rand() % 2;
 			}
 
-			/* ==================== RSC 编码 ==================== */
+			/* ==================== 信道编码 ==================== */
 
-			RSC_encoder(message, K, codeword);
+			switch (MODE)
+			{
+			case 3:
+				Turbo_encoder(message, K, interleave_map, codeword, TURBO_UNPUNCTURED);
+				break;
+			case 4:
+				Turbo_encoder(message, K, interleave_map, codeword, TURBO_PUNCTURED);
+				break;
+			default:
+				RSC_encoder(message, K, codeword);
+				break;
+			}
 
 			/* ==================== BPSK 调制 ==================== */
 
@@ -236,6 +254,14 @@ int main(void)
 			case 2:
 				BCJR_decoder(rx_symbol, N, de_message, K, N0,
 							 NULL, NULL, BCJR_ONLY, (MAPMode)MAP_MODE);
+				break;
+			case 3:
+				Turbo_decoder(rx_symbol, K, interleave_map, deinterleave_map,
+							  de_message, N0, ITER_NUM, TURBO_UNPUNCTURED, (MAPMode)MAP_MODE);
+				break;
+			case 4:
+				Turbo_decoder(rx_symbol, K, interleave_map, deinterleave_map,
+							  de_message, N0, ITER_NUM, TURBO_PUNCTURED, (MAPMode)MAP_MODE);
 				break;
 			default:
 				break;
