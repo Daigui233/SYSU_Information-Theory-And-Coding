@@ -1,55 +1,83 @@
+<div align="center">
+
 # SYSU_Information-Theory-And-Coding
-### 简单说一下，这个仓库是在原有template上进行拆包模块化做的，增强一下可读性，至于提交就fork到本地改完后再给我提PR吧，也不用开分支，交接的话提完PR我会看一把，最好在readme里面在给一下日志
-### 目录结构
+
+<p>
+  <img src="./Pictures/badge_sysu.svg" alt="SYSU">
+  <img src="https://img.shields.io/badge/Language-C11-00599C" alt="Language C11">
+  <a href="./Reference/3GPP%20LTE.pdf"><img src="https://img.shields.io/badge/Standard-3GPP%20LTE-D97706" alt="3GPP LTE"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-2563EB" alt="MIT License"></a>
+</p>
+
+<p>
+  <a href="#目录结构">目录结构</a> ·
+  <a href="#项目结构图">项目结构图</a> ·
+  <a href="#设计过程笔记">设计过程笔记</a> ·
+  <a href="#实验结果">实验结果</a> ·
+  <a href="#个人心得">个人心得</a>
+</p>
+
+</div>
+
+<details>
+<summary><b>展开完整子目录</b></summary>
+
+- [目录结构](#目录结构)
+- [项目结构图](#项目结构图)
+- [设计过程笔记](#设计过程笔记)
+  - [设计RSC编码器](#设计rsc编码器)
+  - [Viterbi 译码器设计](#viterbi-译码器设计)
+  - [BCJR 译码器设计](#bcjr-译码器设计)
+  - [Turbo 编码器设计](#turbo-编码器设计)
+  - [Turbo 译码器设计](#turbo-译码器设计)
+  - [Log-MAP 与 Max-Log-MAP](#log-map-与-max-log-map)
+- [实验结果](#实验结果)
+  - [香农限评判基准](#香农限评判基准)
+  - [实验一：各编译码方案误码率性能对比](#实验一各编译码方案误码率性能对比)
+  - [实验二：三种 MAP 算法性能与耗时对比](#实验二三种-map-算法性能与耗时对比)
+  - [实验三：Turbo 迭代轮次对比](#实验三turbo-迭代轮次对比)
+  - [实验四：交织长度对比](#实验四交织长度对比)
+- [个人心得](#个人心得)
+
+</details>
+
+## 目录结构
 
 ```text
 .
-├── main.c              # 帧长、仿真数组与主流程
-├── Encoder/            # 固定 RSC 状态表与编码接口
+├── main.c                  # 仿真参数配置、静态数组定义与主仿真流程
+├── LICENSE                 # MIT 开源许可证
+├── Tables/                 # RSC 状态转移表与 LTE QPP 交织器参数表
+│   ├── tables.c
+│   └── tables.h
+├── Encoder/                # RSC 编码器与 Turbo 编码器（未打孔 / 交替打孔）
 │   ├── encoder.c
 │   └── encoder.h
-├── Decoder/            # 译码接口
+├── Decoder/                # 硬/软判决 Viterbi、BCJR（Prob/Log/Max-Log）与 Turbo 译码器
 │   ├── decoder.c
 │   └── decoder.h
-├── Channel/            # 调制与信道模块
+├── Channel/                # BPSK 调制解调与 AWGN 信道模块
 │   ├── modulation.c
 │   ├── modulation.h
 │   ├── awgn.c
 │   └── awgn.h
-├── Pictures/           # 编码器结构图、状态表和 Trellis
-├── Result/             # 预留的仿真结果目录
-└── Reference/          # 课程设计要求及原始模板
+├── Pictures/               # 项目结构图、编码器结构图、状态表、Trellis 与 LTE 标准参考图
+├── Result/                 # 仿真数据与 MATLAB 绘图结果
+│   ├── Data/               # 按 4 组实验分类的原始 CSV 数据
+│   └── Figures/            # 实验对比曲线与耗时柱状图（300 DPI PNG）
+└── Reference/              # 课程设计要求、LTE 标准与原始模板
+    ├── 3GPP LTE.pdf
     ├── Course Work.pdf
     └── Template.c
 ```
 
-### 模块功能
+## 项目结构图
 
-- **Main** 在 `main()` 中定义 `K`、`N` 和各阶段的数组，生成随机信息，设置 SNR，调用各模块，并对每帧的 `K` 个信息位统计 BER。
-- **Encoder** 仅使用固定的 $`(1,15/13)_8`$ RSC 编码器，含 3 个寄存器、8 个状态，标称码率为 $1/2$。`encoder.c` 已定义静态只读状态表，`encoder()` 的信息位编码和零状态终止待实现。后续 Turbo 的两路分量编码器复用该表，各自维护当前状态。
-- **Channel** 负责 BPSK 调制、AWGN 信道模拟及硬判决解调。
-- **Decoder** 目前保留硬判决译码接口，后续计划实现硬判决和软判决 Viterbi、BCJR 及 Turbo 译码。
+<p align="center">
+  <img src="./Pictures/Project_Architecture.png" alt="项目结构与函数调用关系总览" width="96%">
+</p>
 
-### 仿真流程
-
-随机信息生成 → 编码 → BPSK 调制 → AWGN 信道 → 解调 → 译码 → BER 统计
-
-`encoder()` 和 `decoder()` 目前均为占位函数，程序输出的 BER 暂不能用于评估编码性能。
-
-### 当前进度
-
-- [x] 原始模板模块化重构
-- [x] BPSK 调制与硬判决解调
-- [x] AWGN 信道模拟
-- [x] 固定 RSC 状态转移表及只读接口
-- [x] RSC 信息位编码与零状态终止
-- [ ] Hard-decision Viterbi Decoder
-- [ ] Soft-decision Viterbi Decoder
-- [ ] BCJR Decoder
-- [ ] Turbo Encoder / Decoder
-- [ ] BER 性能仿真与对比分析
-
-## 见解与记录
+## 设计过程笔记
 
 ### 设计RSC编码器
 - **交织可以增大码字重量**：首先，选取RSC。**S for systematic** ，使用系统编码从而实现第一路直接为信息位，第二路为校验位，交织前如果信息序列的信息位中1相邻很近，那么输出码重就会相对较小，通过交织器使得交织后信息位中1相隔远一些，从而可以让第二路的输出码字重更大；而如果原始信息位中1相隔很远，则第一路就可以保证输出较大码字重量，第二路造成码字低重可以考第一路补偿；**R for recursive** ，递归进行校验位编码，即在寄存器中存取的是过去的校验输出而不只是过去的校验输入。存历史的校验位输出，可以使得新增的校验位和每一位历史输入都有关，比如传统的非递归是p4=u4+u3，但是在递归下p4=p3+u4=p2+u3+u4=p1+u2+u3+u4=u1+u2+u3+u4，校验位和过去的多个输入都有一定关系。
@@ -367,3 +395,72 @@ W_b^*=\max_{(\Omega,\Omega')_b}^*
 ```
 
 由于 LLR 本身已经体现了两种取值的相对可能性，因此 Turbo 迭代过程中可以直接传递外信息的 LLR，无需重新转换为概率并进行归一化。初始等概先验对应 $L_a=0$，被打孔的校验位对应 $L_{\mathrm{ch}}=0$，最终根据后验 LLR 的正负完成判决。
+
+## 实验结果
+
+所有实验均在 BPSK + AWGN 信道下完成仿真，原始数据存放于 `Result/Data/`，图像由 MATLAB 绘制并保存于 `Result/Figures/`。
+
+### 香农限评判基准
+
+由实值 AWGN 信道容量定理 $C = \frac{1}{2}\log_2\!\left(1 + \frac{2 R E_b}{N_0}\right) \ge R$，可得给定码率 $R$ 下实现可靠通信所需的理论最低信噪比（香农限）：
+
+```math
+\left(\frac{E_b}{N_0}\right)_{\min} = \frac{2^{2R} - 1}{2R}
+```
+
+代入本工程的两种码率，对应 $R = 1/2$ 为 $0.00\text{ dB}$、$R = 1/3$ 为 $-0.55\text{ dB}$。在图中引入香农限有三个作用：
+- **理论天花板**：明确该码率下任意编码方案都无法突破的极限下界。
+- **性能标尺**：用 BER 曲线距离香农限的差值，直观衡量编码方案逼近信道容量的程度。
+- **区域划分**：香农限左侧基本无法实现可靠译码（迭代再多也无增益），右侧才是编码真正发挥纠错能力的瀑布区。
+
+### 实验一：各编译码方案误码率性能对比
+
+统一控制信息序列长度 $K = 1024$，对比未编码 BPSK 理论曲线、RSC（硬判决 Viterbi、软判决 Viterbi、BCJR Log-MAP）以及 Turbo 码（交替打孔 $R=1/2$、未打孔 $R=1/3$，均采用 Log-MAP 与 8 轮迭代）。
+
+<p align="center">
+  <img src="./Result/Figures/Exp1_All_Schemes_BER.png" alt="实验一：各编译码方案误码率性能对比" width="80%">
+</p>
+
+- 以 $\text{BER} = 10^{-4}$ 为基准，性能排序为：**未编码（约 8.4 dB）< 硬判决 Viterbi（约 7.1 dB）< 软判决 Viterbi / BCJR（约 4.7 dB）< Turbo 交替打孔 R=1/2（1.50 dB）< Turbo 未打孔 R=1/3（约 0.82 dB）**。
+- 软判决相比硬判决获得约 **2.4 dB** 增益；BCJR 在低 SNR 下略优于软判决 Viterbi（MAP 最小化比特误码率），中高 SNR 下两者基本重合。
+- 同为 $1/2$ 码率时，Turbo 码比单 RSC 再提升约 **3.2 dB**，距香农限仅 **1.5 dB**；未打孔 Turbo（$R=1/3$）进一步逼近至距香农限约 **1.4 dB**。
+
+### 实验二：三种 MAP 算法性能与耗时对比
+
+固定 Turbo 交替打孔（$R=1/2$）、$K = 1024$、6 轮迭代，对比概率域 MAP（Prob-MAP）、对数域 Log-MAP 与 Max-Log-MAP 的误码率及 500 帧单核平均译码耗时。
+
+<p align="center">
+  <img src="./Result/Figures/Exp2_MAP_Algorithms_BER.png" alt="实验二：三种 MAP 算法 BER 对比" width="54%" align="middle">
+  <img src="./Result/Figures/Exp2_MAP_Runtime.png" alt="实验二：三种 MAP 算法运行耗时对比" width="44%" align="middle">
+</p>
+
+- **Prob-MAP 与 Log-MAP** 性能几乎完全重合，验证了精确 $\max^*$ 在数学上与概率域等价，同时 Log-MAP 彻底消除了高 SNR 下概率连乘下溢的风险。
+- **Max-Log-MAP** 舍弃 Jacobian 修正项后，瀑布区右移约 **0.4 dB**，但单帧耗时由 `8.19 ms` 降至 `2.10 ms`（提速约 **3.9 倍**），体现了性能与复杂度的工程折中。
+
+### 实验三：Turbo 迭代轮次对比
+
+固定 Turbo 交替打孔（$R=1/2$）、$K = 1024$、Log-MAP，对比 1、2、4、6、8 轮迭代的误码率变化。
+
+<p align="center">
+  <img src="./Result/Figures/Exp3_Turbo_Iterations_BER.png" alt="实验三：迭代轮次对 Turbo 译码性能的影响" width="80%">
+</p>
+
+- 在香农限左侧（$\text{SNR} < 0\text{ dB}$）各轮次曲线几乎重合，噪声过大时迭代无法形成有效正反馈。
+- 进入瀑布区后前 4 轮迭代增益最显著，**6 ~ 8 轮已基本收敛**，印证了 LTE 标准默认选用 6 ~ 8 轮迭代的合理性。
+
+### 实验四：交织长度对比
+
+固定 Turbo 交替打孔（$R=1/2$）、Log-MAP、6 轮迭代，对比 LTE 交织长度 $K = 40, 256, 1024, 4096$ 的误码率曲线。
+
+<p align="center">
+  <img src="./Result/Figures/Exp4_Interleaver_Length_BER.png" alt="实验四：交织长度对 Turbo 译码性能的影响" width="80%">
+</p>
+
+- 随着 $K$ 从 40 增大至 4096，瀑布区明显左移且更陡峭（$K = 4096$ 在 $1.50\text{ dB}$ 处 BER 已降至 $2.44 \times 10^{-7}$），直观印证了码长越长越逼近香农容量 $C$。
+- $K = 256$ 在 $2.75 \sim 3.50\text{ dB}$ 处清晰出现了斜率放缓的 **Error Floor（约 $10^{-6}$ 量级）**；而 $K = 1024$ 与 $4096$ 借助 LTE QPP 交织器在更高 SNR 下（$1.6 \times 10^7 \sim 2.0 \times 10^7\text{ bit}$ 仿真）直接达到零误码，平层被进一步压低至 $10^{-7}$ 以下。
+
+## 个人心得
+
+- log 域计算相比于 prob 域需要多很多 `NaN` 和 `INFINITY` 的检查。
+- 实际存储浮点数精度有限，所以一般会需要在对数域进行迭代；但是同时如果迭代后 $P_p$ 变为 0 或 1，则会导致计算 $P_e$ 外信息的时候可能出现 `0/0` 的情况，所以当接近 0/1 的时候就要保留一个接近 0/1 的上下限。
+- 特别是像在 Turbo 译码（BCJR 没有迭代还好一些），很容易出现下溢，这个时候虽然用了对数域计算，但是也还是会存在问题，比如随着迭代过程中会越来越确信，最终可能达到精确的 0 和 1 的后验概率，这个时候计算外信息可能出现 `0/0` 的情况，所以要做很多合法性以及下溢的检验，这个单凭我的个人能力真的没办法考虑全部（无论是浮点精度问题还是合法性检验）。
