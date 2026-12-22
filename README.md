@@ -94,6 +94,9 @@
        alt="RSC状态转移表与Trellis重绘版" width="80%">
 </p>
 
+> [!TIP]
+> 想看译码器如何在 Trellis 上一步步选择幸存路径？可以试试 [Triwalt](https://github.com/Triwalt/Viewterbi) 开发的 [Viewterbi 在线演示](https://viewterbi.vercel.app/)。
+> 除了硬判决和软判决 Viterbi 译码，还可以逐步观察 BCJR 的前向和后向递推过程。
 
 ### Viterbi 译码器设计
 
